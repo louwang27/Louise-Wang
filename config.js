@@ -9,5 +9,5 @@
 // The service_role / secret key is a different thing entirely. Never put that
 // one in this file or anywhere else in this repo.
 
-window.SUPABASE_URL = "PASTE_YOUR_PROJECT_URL_HERE";
-window.SUPABASE_ANON_KEY = "PASTE_YOUR_ANON_KEY_HERE";
+window.SUPABASE_URL = "https://zwysdkfsqvbhaxgfgcfm.supabase.co";
+window.SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inp3eXNka2ZzcXZiaGF4Z2ZnY2ZtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgyMzAxNTIsImV4cCI6MjEwMzgwNjE1Mn0.IvgftGNMcEPsOC5npelksXBvuN1S17EAhrqUvNjMJJE";
