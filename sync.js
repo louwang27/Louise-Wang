@@ -1,73 +1,122 @@
-// Cross-device sync for a localStorage-backed app.
+// Sign-in and cross-device storage for Daily Log.
 //
-// The tracker keeps its data in localStorage and knows nothing about the
-// network. This layer sits underneath it: it signs the user in, pulls their
-// saved state down before the app boots, and mirrors later writes back up.
+// The tracker talks to an async key/value store (`store.get/set/list`) and
+// knows nothing about the network. This file provides that store, backed by
+// one row per user in Supabase, with a localStorage copy so the app still
+// opens and works when the connection is down.
 //
-// Load order matters. In the page:
+// Exposes:
+//   Sync.ready    resolves with the signed-in user once data is loaded
+//   Sync.store    the get/set/list the app uses
+//   Sync.signOut()
+//   Sync.onStatus(fn)   fn(kind, message) — kind is 'ok' | 'err' | 'idle'
+//   Sync.onRemote(fn)   another device changed the data; re-read and re-render
 //
-//   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-//   <script src="config.js"></script>
-//   <script src="sync.js"></script>
-//   ... then the app, started from Sync.ready ...
-//
-// Conflict handling is last-write-wins over the whole state blob, compared by
-// the server's updated_at. That is fine for one person on several devices used
-// one at a time. It is NOT fine for two devices edited simultaneously offline:
-// whichever syncs second overwrites the other. Worth revisiting only if that
-// turns out to happen in practice.
+// Conflict handling is last-write-wins over the whole blob. Two devices edited
+// at the same time while offline will not merge — the one that reconnects
+// second wins outright. Fine for one person moving between phone and laptop.
 
 (function () {
   "use strict";
 
-  var LAST_PULL_KEY = "__sync_last_pulled_at";
   var TABLE = "tracker_state";
+  var PUSH_DELAY = 700;
 
   var client = null;
   var session = null;
+  var data = {};          // the whole key/value space, mirrored locally
+  var stamp = null;       // server updated_at of the last version we saw
+  var dirty = false;      // local edits not yet accepted by the server
   var pushTimer = null;
-  var applyingRemote = false;
+  var statusFn = function () {};
+  var remoteFn = function () {};
 
   var readyResolve;
   var ready = new Promise(function (r) { readyResolve = r; });
 
-  // ---- which keys we mirror -------------------------------------------------
-
-  function isSynced(key) {
-    if (key === LAST_PULL_KEY) return false;
-    if (key && key.indexOf("sb-") === 0) return false; // supabase's own session
-    var list = window.SYNC_KEYS;
-    return !list || list.indexOf(key) !== -1;
+  // The first load reports its status before the app has subscribed, so keep
+  // the latest one for Sync.status() to hand over on boot.
+  var last = { kind: "idle", message: "Loading…" };
+  function status(kind, message) {
+    last = { kind: kind, message: message };
+    statusFn(kind, message);
+  }
+  function clockTime() {
+    return new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   }
 
-  function snapshot() {
-    var out = {};
-    for (var i = 0; i < localStorage.length; i++) {
-      var k = localStorage.key(i);
-      if (isSynced(k)) out[k] = localStorage.getItem(k);
-    }
-    return out;
-  }
+  /* ---------------- local mirror ---------------- */
 
-  function restore(state) {
-    applyingRemote = true;
+  function cacheName() {
+    return "dailylog:" + (session ? session.user.id : "anon");
+  }
+  function readCache() {
     try {
-      // Drop local keys the remote no longer has, so a deletion on one device
-      // doesn't get resurrected by the next push from another.
-      Object.keys(snapshot()).forEach(function (k) {
-        if (!(k in state)) localStorage.removeItem(k);
-      });
-      Object.keys(state).forEach(function (k) {
-        if (isSynced(k)) localStorage.setItem(k, state[k]);
-      });
-    } finally {
-      applyingRemote = false;
-    }
+      var raw = localStorage.getItem(cacheName());
+      if (!raw) return;
+      var o = JSON.parse(raw);
+      data = o.data || {};
+      stamp = o.stamp || null;
+      dirty = !!o.dirty;
+    } catch (e) { /* corrupt cache is not worth crashing over */ }
+  }
+  function writeCache() {
+    try {
+      localStorage.setItem(cacheName(), JSON.stringify({ data: data, stamp: stamp, dirty: dirty }));
+    } catch (e) { /* quota or private mode — the server copy still holds */ }
   }
 
-  // ---- talking to the server ------------------------------------------------
+  /* ---------------- the store the app uses ---------------- */
 
-  function pull() {
+  var store = {
+    get: function (k) { return Promise.resolve(k in data ? data[k] : null); },
+    set: function (k, v) {
+      data[k] = v;
+      dirty = true;
+      writeCache();
+      schedulePush();
+      return Promise.resolve();
+    },
+    list: function (prefix) {
+      return Promise.resolve(Object.keys(data).filter(function (k) {
+        return k.indexOf(prefix) === 0;
+      }));
+    },
+  };
+
+  /* ---------------- server ---------------- */
+
+  function push() {
+    clearTimeout(pushTimer);
+    pushTimer = null;
+    if (!session) return Promise.resolve();
+    status("idle", "Saving…");
+    return client
+      .from(TABLE)
+      .upsert({ user_id: session.user.id, state: data }, { onConflict: "user_id" })
+      .select("updated_at")
+      .single()
+      .then(function (res) {
+        if (res.error) throw res.error;
+        // Read the stamp back rather than assuming ours: a trigger sets
+        // updated_at server-side, and the realtime channel compares against it.
+        stamp = res.data.updated_at;
+        dirty = false;
+        writeCache();
+        status("ok", "Saved " + clockTime());
+      })
+      .catch(function (err) {
+        console.error("[sync] push failed", err);
+        status("err", "Saved on this device only — " + (err.message || "no connection"));
+      });
+  }
+
+  function schedulePush() {
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(push, PUSH_DELAY);
+  }
+
+  function hydrate() {
     return client
       .from(TABLE)
       .select("state, updated_at")
@@ -75,237 +124,173 @@
       .maybeSingle()
       .then(function (res) {
         if (res.error) throw res.error;
-        return res.data;
-      });
-  }
+        var row = res.data;
 
-  function push() {
-    var payload = {
-      user_id: session.user.id,
-      state: snapshot(),
-      updated_at: new Date().toISOString(),
-    };
-    return client
-      .from(TABLE)
-      .upsert(payload, { onConflict: "user_id" })
-      .then(function (res) {
-        if (res.error) {
-          status("Sync failed — changes are saved on this device only.", true);
-          console.error("[sync] push failed", res.error);
+        if (!row) {
+          // Nothing saved for this account yet. Whatever is in this browser
+          // becomes the starting point instead of being thrown away.
+          return push();
+        }
+        if (stamp && row.updated_at === stamp) {
+          // We already have this version. Send anything logged offline.
+          if (dirty) return push();
+          status("ok", "Up to date");
           return;
         }
-        localStorage.setItem(LAST_PULL_KEY, payload.updated_at);
-        status("Synced");
+        // Both sides moved. Documented behaviour is that the newer server copy
+        // wins, so say so plainly rather than dropping the edits silently.
+        var lostLocalEdits = dirty;
+        data = row.state || {};
+        stamp = row.updated_at;
+        dirty = false;
+        writeCache();
+        status(
+          lostLocalEdits ? "err" : "ok",
+          lostLocalEdits
+            ? "Unsaved changes on this device were replaced by a newer version from another device."
+            : "Up to date"
+        );
       });
   }
 
-  function schedulePush() {
-    if (applyingRemote) return;
-    clearTimeout(pushTimer);
-    status("Saving…");
-    pushTimer = setTimeout(push, 800);
-  }
-
-  // Writes go through localStorage, so that is where we listen. Wrapping the
-  // methods catches this tab; the "storage" event catches other tabs.
-  function watchLocalStorage() {
-    ["setItem", "removeItem", "clear"].forEach(function (name) {
-      var original = localStorage[name].bind(localStorage);
-      localStorage[name] = function () {
-        var result = original.apply(null, arguments);
-        var key = name === "clear" ? null : arguments[0];
-        if (name === "clear" || isSynced(key)) schedulePush();
-        return result;
-      };
-    });
-    window.addEventListener("storage", function (e) {
-      if (isSynced(e.key)) schedulePush();
-    });
-  }
-
-  // Another device changed the row — take its version and let the app redraw.
-  function subscribeToRemoteChanges() {
+  function watchRemote() {
     client
-      .channel("tracker_state_changes")
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: TABLE,
-          filter: "user_id=eq." + session.user.id,
-        },
-        function (payload) {
-          var row = payload.new;
-          if (!row || row.updated_at === localStorage.getItem(LAST_PULL_KEY)) return;
-          restore(row.state || {});
-          localStorage.setItem(LAST_PULL_KEY, row.updated_at);
-          status("Updated from another device");
-          window.dispatchEvent(new CustomEvent("sync:remote-update"));
-        }
-      )
+      .channel("tracker_state")
+      .on("postgres_changes", {
+        event: "*",
+        schema: "public",
+        table: TABLE,
+        filter: "user_id=eq." + session.user.id,
+      }, function (payload) {
+        var row = payload.new;
+        if (!row || row.updated_at === stamp) return;   // our own write echoing back
+        data = row.state || {};
+        stamp = row.updated_at;
+        dirty = false;
+        writeCache();
+        status("ok", "Updated from another device");
+        remoteFn();
+      })
       .subscribe();
   }
 
-  // ---- first load -----------------------------------------------------------
+  // A pending debounce would be lost if the tab closes first.
+  window.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden" && pushTimer) push();
+  });
 
-  function hydrate() {
-    return pull().then(function (row) {
-      if (!row) {
-        // First time on this account: whatever is already in this browser
-        // becomes the starting point rather than being wiped.
-        return push();
-      }
-      var localStamp = localStorage.getItem(LAST_PULL_KEY);
-      var remoteIsNewer = !localStamp || row.updated_at > localStamp;
-      if (remoteIsNewer) {
-        restore(row.state || {});
-        localStorage.setItem(LAST_PULL_KEY, row.updated_at);
-      } else {
-        return push();
-      }
-    });
-  }
+  /* ---------------- sign-in ---------------- */
 
-  // ---- sign-in UI -----------------------------------------------------------
-
-  function status(text, isError) {
-    var el = document.getElementById("sync-status");
-    if (!el) return;
-    el.textContent = text;
-    el.style.color = isError ? "#b91c1c" : "";
-    el.style.opacity = "1";
-    clearTimeout(status._t);
-    if (!isError) {
-      status._t = setTimeout(function () { el.style.opacity = "0.45"; }, 1600);
-    }
-  }
-
-  function signInScreen() {
+  function signInScreen(message) {
+    if (document.getElementById("sync-login")) return;
     var overlay = document.createElement("div");
     overlay.id = "sync-login";
-    overlay.innerHTML = [
-      '<div class="sync-card">',
-      "  <h2>Sign in to sync</h2>",
-      "  <p>Your log follows you to any device you sign in on.</p>",
-      '  <form id="sync-form">',
-      '    <input id="sync-email" type="email" required placeholder="you@example.com" autocomplete="email">',
-      '    <button type="submit">Email me a sign-in link</button>',
-      "  </form>",
-      '  <p id="sync-msg"></p>',
-      "</div>",
-    ].join("");
-
-    var style = document.createElement("style");
-    style.textContent = [
-      "#sync-login{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;",
-      "justify-content:center;background:#faf9f7;font-family:system-ui,-apple-system,sans-serif;padding:24px}",
-      ".sync-card{max-width:360px;width:100%;text-align:center}",
-      ".sync-card h2{margin:0 0 8px;font-size:22px;color:#1f1f1f}",
-      ".sync-card p{margin:0 0 20px;color:#6b6b6b;font-size:14px;line-height:1.5}",
-      "#sync-form{display:flex;flex-direction:column;gap:10px}",
-      "#sync-email{padding:11px 13px;border:1px solid #d8d5d0;border-radius:8px;font-size:15px}",
-      "#sync-email:focus{outline:2px solid #c96442;outline-offset:-1px;border-color:transparent}",
-      "#sync-form button{padding:11px;border:0;border-radius:8px;background:#c96442;color:#fff;",
-      "font-size:15px;font-weight:500;cursor:pointer}",
-      "#sync-form button:disabled{opacity:.55;cursor:default}",
-      "#sync-msg{margin:14px 0 0;font-size:13px;min-height:1em}",
-    ].join("");
-
-    document.head.appendChild(style);
+    overlay.innerHTML =
+      '<div class="sync-card">' +
+      "<h2>Daily Log</h2>" +
+      "<p>Sign in and your log follows you to any device.</p>" +
+      '<form id="sync-form">' +
+      '<input id="sync-email" type="email" required placeholder="you@example.com" autocomplete="email">' +
+      '<button type="submit">Email me a sign-in link</button>' +
+      "</form>" +
+      '<p id="sync-msg">' + (message || "") + "</p>" +
+      "</div>";
     document.body.appendChild(overlay);
 
     var form = document.getElementById("sync-form");
     var msg = document.getElementById("sync-msg");
-
     form.addEventListener("submit", function (e) {
       e.preventDefault();
-      var email = document.getElementById("sync-email").value.trim();
       var button = form.querySelector("button");
       button.disabled = true;
+      msg.className = "";
       msg.textContent = "Sending…";
       client.auth
         .signInWithOtp({
-          email: email,
-          options: { emailRedirectTo: window.location.href.split("#")[0] },
+          email: document.getElementById("sync-email").value.trim(),
+          options: { emailRedirectTo: window.location.origin + window.location.pathname },
         })
         .then(function (res) {
           if (res.error) throw res.error;
-          msg.style.color = "#4b7f52";
-          msg.textContent = "Check your email for the link.";
+          msg.className = "good";
+          msg.textContent = "Check your email — the link opens straight into your log.";
         })
         .catch(function (err) {
           button.disabled = false;
-          msg.style.color = "#b91c1c";
-          msg.textContent = err.message || "Could not send the link.";
+          msg.className = "bad";
+          msg.textContent = err.message || "Could not send the link. Try again.";
         });
     });
   }
 
-  function removeSignInScreen() {
-    var el = document.getElementById("sync-login");
-    if (el) el.remove();
-  }
-
-  // ---- boot -----------------------------------------------------------------
+  /* ---------------- boot ---------------- */
 
   function fatal(message) {
     document.body.innerHTML =
-      '<div style="font-family:system-ui,sans-serif;padding:40px;max-width:520px;' +
-      'margin:0 auto;color:#1f1f1f;line-height:1.6">' +
-      "<h2>Sync isn’t configured</h2><p>" +
-      message +
-      "</p></div>";
+      '<div class="wrap"><div class="empty" style="margin-top:60px">' +
+      "<b>Not set up yet</b>" + message + "</div></div>";
   }
+
+  // Published as soon as this file is parsed, which is before the app's inline
+  // script calls boot(). Deferring it to DOMContentLoaded instead makes boot()
+  // race ahead and die on `Sync is not defined`. On the fatal paths below
+  // `ready` never resolves, so boot() waits quietly and the message stays up.
+  window.Sync = {
+    ready: ready,
+    store: store,
+    get client() { return client; },
+    signOut: signOut,
+    flush: push,
+    onStatus: function (fn) { statusFn = fn; },
+    status: function () { return last; },
+    onRemote: function (fn) { remoteFn = fn; },
+    email: function () { return session ? session.user.email : ""; },
+  };
 
   function start() {
     if (!window.supabase || !window.supabase.createClient) {
-      return fatal("The Supabase library didn’t load. Check the CDN script tag in index.html.");
+      return fatal("The Supabase library did not load. Check the script tag in index.html.");
     }
-    if (!window.SUPABASE_URL || window.SUPABASE_URL.indexOf("PASTE_") === 0) {
-      return fatal("Add your project URL and anon key to <code>config.js</code>.");
+    if (!window.SUPABASE_URL || String(window.SUPABASE_URL).indexOf("PASTE_") === 0) {
+      return fatal("Add your project URL and anon key to config.js, then redeploy.");
     }
 
     client = window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY);
-    window.Sync = { ready: ready, client: client, signOut: signOut, push: push };
 
     client.auth.getSession().then(function (res) {
       session = res.data.session;
-      if (!session) signInScreen();
-      else begin();
+      if (session) begin(); else signInScreen();
     });
 
     client.auth.onAuthStateChange(function (event, next) {
       if (next && !session) {
         session = next;
-        removeSignInScreen();
+        var el = document.getElementById("sync-login");
+        if (el) el.remove();
         begin();
-      } else if (!next) {
-        session = null;
-        window.location.reload();
       }
     });
   }
 
   function begin() {
+    readCache();
     hydrate()
       .catch(function (err) {
-        console.error("[sync] initial pull failed", err);
-        status("Offline — using this device’s data.", true);
+        console.error("[sync] initial load failed", err);
+        status("err", "Offline — showing this device’s copy.");
       })
       .then(function () {
-        watchLocalStorage();
-        subscribeToRemoteChanges();
+        watchRemote();
         readyResolve(session.user);
       });
   }
 
   function signOut() {
-    // Clear the local mirror so the next person to sign in on this device
-    // doesn't inherit the previous account's entries.
-    Object.keys(snapshot()).forEach(function (k) { localStorage.removeItem(k); });
-    localStorage.removeItem(LAST_PULL_KEY);
-    return client.auth.signOut();
+    // Drop the local copy too, so the next person to use this browser does not
+    // open someone else's log. The server copy is untouched.
+    try { localStorage.removeItem(cacheName()); } catch (e) {}
+    data = {}; stamp = null; dirty = false;
+    return client.auth.signOut().then(function () { window.location.reload(); });
   }
 
   if (document.readyState === "loading") {

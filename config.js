@@ -11,8 +11,3 @@
 
 window.SUPABASE_URL = "PASTE_YOUR_PROJECT_URL_HERE";
 window.SUPABASE_ANON_KEY = "PASTE_YOUR_ANON_KEY_HERE";
-
-// Which localStorage keys hold tracker data worth syncing. Leave as null to
-// sync every key the page writes, or list them explicitly once we know what
-// the tracker actually uses.
-window.SYNC_KEYS = null;

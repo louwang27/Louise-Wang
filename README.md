@@ -1,53 +1,66 @@
-# Calorie tracker
+# Daily Log
 
-The tracker from the Claude artifact, hosted at a real URL and synced across devices.
+The calorie and protein tracker from the Claude artifact, running as a normal web app.
 
-- **GitHub Pages** serves the page. Every push to `main` redeploys it, usually within a minute.
-- **Supabase** provides the sign-in and the database, so the log follows you between phone and laptop.
+- **Vercel** serves the page and runs `/api/lookup-nutrition`. Every push to `main` redeploys, usually within a minute.
+- **Supabase** provides the sign-in and the database, so your log follows you between phone and laptop.
 
 ## Files
 
 | File | What it is |
 | --- | --- |
-| `index.html` | The tracker itself. |
+| `index.html` | The tracker. Markup, styling, and logic are the artifact's, unchanged except where noted below. |
+| `sync.js` | Sign-in and cross-device storage. Supplies the `store.get/set/list` the app already used. |
 | `config.js` | Your Supabase URL and public key. |
-| `sync.js` | Sign-in and cross-device sync. Sits underneath the app; the app itself still just reads and writes `localStorage`. |
+| `api/lookup-nutrition.js` | Server-side proxy for the AI nutrition lookup. Holds the Anthropic key. |
 | `schema.sql` | Run once in Supabase to create the table and its access rules. |
+
+## What changed from the artifact
+
+- **Storage.** The artifact used `window.storage`, which only exists inside Claude.ai. That's now Supabase behind the same async `store` interface, with a `localStorage` copy so the app still opens offline.
+- **Google Sheets sync is gone**, replaced by real sync. The Sheets bridge only ever pushed — nothing read back — so it was a backup, not sync. JSON backup/restore is still there under **Backup**.
+- **AI nutrition lookup is new.** It wasn't in the artifact at all, despite the spec describing it. "+ Something else" now has a **Look up** button.
+- **`egg` added** to the unit list, per the spec.
 
 ## Setup
 
-Steps 1 and 2 involve creating accounts and entering passwords, so they're yours to do — I can't do those on your behalf. Everything after is mechanical and I can drive it.
+Steps 1 and 2 mean creating accounts and entering passwords, so they're yours to do. Everything after is mechanical.
 
 ### 1. Supabase
 
 1. Create a free project at [supabase.com](https://supabase.com).
-2. **SQL Editor → New query**, paste all of `schema.sql`, and run it.
+2. **SQL Editor → New query**, paste all of `schema.sql`, run it.
 3. **Project Settings → Data API** for the URL, **API Keys** for the `anon` key. Put both in `config.js`.
-4. **Authentication → URL Configuration**: add your Pages URL (below) to *Redirect URLs*, or the emailed sign-in link will bounce you to the wrong place.
+4. **Authentication → URL Configuration**: add your Vercel URL to *Redirect URLs*, or the emailed sign-in link will bounce.
 
-The anon key is public by design and is safe to commit — it only grants what the row-level rules in `schema.sql` allow, which is "rows belonging to whoever is signed in". The **service_role** key is the dangerous one; it must never go in this repo.
+The anon key is public by design and safe to commit — it only grants what the row-level rules in `schema.sql` allow, which is "rows belonging to whoever is signed in". The **service_role** key must never go in this repo.
 
-Supabase's built-in email sender is rate-limited to a handful of messages per hour. That's plenty for signing yourself in on a few devices, but if links stop arriving, that limit is the first thing to check.
+Supabase's built-in email sender is rate-limited to a few messages per hour. Enough for signing yourself in on a few devices; if links stop arriving, that's the first thing to check.
 
-### 2. GitHub
+### 2. Vercel
 
-1. Create an empty repo (no README — this folder already has one).
-2. Push this folder to it.
-3. **Settings → Pages → Source: Deploy from a branch**, branch `main`, folder `/ (root)`.
+1. Push this folder to a GitHub repo.
+2. Import it at [vercel.com](https://vercel.com). No build command, no framework preset — it's a static page plus one function.
+3. **Settings → Environment Variables**, add all three:
+   - `ANTHROPIC_API_KEY` — from [console.anthropic.com](https://console.anthropic.com)
+   - `SUPABASE_URL` — same value as `config.js`
+   - `SUPABASE_ANON_KEY` — same value as `config.js`
+4. Redeploy so the variables take effect, then add the URL to Supabase's redirect list.
 
-Your URL will be `https://<username>.github.io/<repo>/`. Go back and add it to Supabase's redirect list.
-
-A public repo means anyone can read the source. That's fine — the code has no secrets in it, and your entries live in Supabase behind your login, not in the repo.
+Without `ANTHROPIC_API_KEY` everything works except the lookup button, which reports that it isn't configured.
 
 ## Making changes
 
-Edit `index.html` on github.com (pencil icon) and commit. Pages redeploys on its own; reload the site a minute later. Or edit locally and:
+Edit `index.html` on github.com (pencil icon) and commit — Vercel redeploys on its own. Or locally:
 
 ```bash
 git add -A && git commit -m "Describe the change" && git push
 ```
 
-## Known limits
+## Notes and limits
 
-- **Simultaneous offline edits collide.** Sync compares timestamps and takes the newer whole snapshot. Log on your phone in airplane mode and on your laptop at the same time, and the one that reconnects second wins outright. Fine for one person on one device at a time; not a general merge.
-- **Signing out wipes this device's copy** on purpose, so a shared computer doesn't leak entries to the next person. The data is still in Supabase.
+- **Simultaneous offline edits collide.** Sync compares timestamps and takes the newer whole snapshot. Log on your phone in airplane mode and on your laptop at once, and the one that reconnects second wins outright; the app says so when it happens. Fine for one person on one device at a time — not a general merge.
+- **Signing out wipes this device's copy** on purpose, so a shared computer doesn't leak your log. The data stays in Supabase.
+- **The lookup endpoint requires a signed-in caller.** It's a public URL, so without that check anyone who found it could run up your Anthropic bill.
+- **Lookup results are a starting point.** They come from a model with web search and are always editable before you save.
+- The model is `claude-sonnet-5` at low effort — the spec asked for the latest Sonnet. The tool version is `web_search_20260209`; the spec's `web_search_20250305` is the older variant.
