@@ -20,7 +20,17 @@ const SCRIPT_HOST = "script.google.com";
 async function whyNotSignedIn(token) {
   const { SUPABASE_URL, SUPABASE_ANON_KEY } = process.env;
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
-    return "The server is missing SUPABASE_URL / SUPABASE_ANON_KEY. Add them in Vercel’s environment variables, then redeploy.";
+    // Report the variable *names* the runtime can actually see (never values).
+    // A near-miss like SUPBASE_URL or a trailing space shows up immediately
+    // here, and an empty list means they landed on a different project or a
+    // different environment than the one serving this request.
+    const seen = Object.keys(process.env).filter((k) => /supa/i.test(k));
+    return (
+      "The server can’t see its Supabase settings. " +
+      (seen.length
+        ? "It does see: " + seen.join(", ") + ". Compare those against SUPABASE_URL and SUPABASE_ANON_KEY exactly."
+        : "No variable with “supa” in the name is visible at all — check you added them to this project, ticked Production, and redeployed afterwards.")
+    );
   }
   if (!token) return "You’re not signed in on this device.";
   try {
