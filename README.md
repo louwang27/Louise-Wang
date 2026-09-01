@@ -21,6 +21,7 @@ The calorie and protein tracker from the Claude artifact, running as a normal we
 - **Google Sheets sync is gone**, replaced by real sync. The Sheets bridge only ever pushed — nothing read back — so it was a backup, not sync. JSON backup/restore is still there under **Backup**.
 - **AI nutrition lookup is new.** It wasn't in the artifact at all, despite the spec describing it. "+ Something else" now has a **Look up** button.
 - **`egg` added** to the unit list, per the spec.
+- **Water tracking added.** One-tap 500 ml and 1000 ml buttons plus a custom amount, its own daily target, and undo. Stored under `water:<date>` keys so existing day records keep their shape.
 
 ## Setup
 
@@ -62,5 +63,5 @@ git add -A && git commit -m "Describe the change" && git push
 - **Simultaneous offline edits collide.** Sync compares timestamps and takes the newer whole snapshot. Log on your phone in airplane mode and on your laptop at once, and the one that reconnects second wins outright; the app says so when it happens. Fine for one person on one device at a time — not a general merge.
 - **Signing out wipes this device's copy** on purpose, so a shared computer doesn't leak your log. The data stays in Supabase.
 - **The lookup endpoint requires a signed-in caller.** It's a public URL, so without that check anyone who found it could run up your Anthropic bill.
-- **Lookup results are a starting point.** They come from a model with web search and are always editable before you save.
-- The model is `claude-sonnet-5` at low effort — the spec asked for the latest Sonnet. The tool version is `web_search_20260209`; the spec's `web_search_20250305` is the older variant.
+- **Lookup reads real pages.** It searches for the product, then fetches the actual page and reads the nutrition panel off it, rather than trusting a search snippet — snippets routinely show the wrong serving size or a different flavour. You get up to four candidates with the source domain shown, and pick the one you had. Everything stays editable before you save.
+- The model is `claude-sonnet-5` at medium effort — the spec asked for the latest Sonnet. Tools are `web_search_20260209` and `web_fetch_20260209`; the spec's `web_search_20250305` is the older variant. `web_fetch` can only retrieve URLs already in the conversation, so search supplies it the targets.

@@ -19,6 +19,8 @@
     --honey:#A8761A;
     --honey-soft:#F3E9D6;
     --red:#8E3B2B;
+    --water:#3F6E80;
+    --water-soft:#DCE7EB;
     --r:14px;
   }
   *{box-sizing:border-box}
@@ -61,6 +63,7 @@
   .fill{height:100%;border-radius:99px;transition:width .28s ease}
   .fill.cal{background:var(--honey)}
   .fill.pro{background:var(--pine)}
+  .fill.wat{background:var(--water)}
   .over{color:var(--red)}
   .split{display:flex;gap:16px;flex-wrap:wrap;margin-top:14px;padding-top:13px;border-top:1px solid var(--line);
     font-size:12px;color:var(--muted)}
@@ -79,6 +82,15 @@
   .chip:hover{border-color:var(--pine);background:var(--pine-soft)}
   .chip em{font-style:normal;font-size:11px;color:var(--muted);letter-spacing:.02em}
   .chip.add{border-style:dashed;color:var(--muted);font-weight:400}
+
+  /* ---- water ---- */
+  .watercard{background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+    padding:18px;margin-bottom:22px}
+  .watercard .chips{margin:15px 0 0}
+  .watercard .chip:hover{border-color:var(--water);background:var(--water-soft)}
+  .wrow{display:flex;align-items:center;justify-content:space-between;gap:10px;
+    margin-top:13px;padding-top:12px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+  .wrow b{color:var(--ink);font-weight:600}
 
   /* ---- meal groups ---- */
   .group{margin-bottom:16px}
@@ -200,6 +212,18 @@
     padding:11px 13px;font-size:13px;white-space:nowrap}
   .lookup button:hover:not(:disabled){border-color:var(--pine);color:var(--pine)}
   .lookup button:disabled{opacity:.5;cursor:default}
+  .picks{border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:10px 0 14px}
+  .pick{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:var(--card);
+    border:0;padding:11px 12px;font:inherit}
+  .pick + .pick{border-top:1px solid var(--line)}
+  .pick:hover{background:var(--pine-soft)}
+  .pick.on{background:var(--pine-soft);box-shadow:inset 3px 0 0 var(--pine)}
+  .pick .pi{flex:1;min-width:0}
+  .pick .pi b{display:block;font-weight:500;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pick .pi span{font-size:11.5px;color:var(--muted)}
+  .pick .pn{text-align:right;flex:none;line-height:1.25}
+  .pick .pn b{font-family:'Fraunces',serif;font-size:16px;font-weight:600;display:block}
+  .pick .pn span{font-size:11px;color:var(--pine);font-weight:600}
 </style>
 
 <div class="wrap" id="app"><div class="loading">Loading your log…</div></div>
@@ -230,12 +254,13 @@ const DEFAULT_FOODS = [
   {id:'salmon',name:'Salmon',                    unit:'g',      kind:'food', cal:1.76,  pro:0.185, quick:[113,142,170]},
   {id:'oxtail',name:'Oxtail soup',               unit:'bowl',   kind:'food', manual:true, cal:366, pro:31, quick:[]}
 ];
-const DEFAULT_GOALS = {cal:2000, pro:150};
+const DEFAULT_GOALS = {cal:2000, pro:150, water:2000};
+const WATER_PRESETS = [{ml:500, name:'Water bottle'}, {ml:1000, name:'Hydroflask'}];
 const UNITS = ['g','oz','shrimp','piece','cup','bowl','serving','ml','fl oz','slice','scoop','egg'];
 const MEALS = ['Breakfast','Lunch','Dinner','Snack'];
 
 /* ---------------- state ---------------- */
-const S = {date:key(new Date()), foods:[], goals:{...DEFAULT_GOALS}, entries:[],
+const S = {date:key(new Date()), foods:[], goals:{...DEFAULT_GOALS}, entries:[], water:[],
            syncState:{k:'idle',msg:'Loading…'}};
 
 function key(d){
@@ -265,7 +290,9 @@ async function boot(){
 
   const cfg = await store.get('config');
   S.foods = (cfg && cfg.foods) ? cfg.foods.map(f=>({kind:'food',...f})) : DEFAULT_FOODS.map(f=>({...f}));
-  S.goals = (cfg && cfg.goals) ? cfg.goals : {...DEFAULT_GOALS};
+  // Spread over the defaults, not instead of them: a config saved before water
+  // existed has no water target, and a bare assignment would leave it undefined.
+  S.goals = {...DEFAULT_GOALS, ...(cfg && cfg.goals)};
   if(!cfg) await saveConfig();
   await loadDay();
   render();
@@ -274,9 +301,15 @@ async function saveConfig(){ await store.set('config',{foods:S.foods,goals:S.goa
 async function loadDay(){
   const raw = (await store.get('day:'+S.date)) || [];
   S.entries = raw.map(e=>({meal:'Snack', kind:'food', ...e}));
+  // Water lives under its own key so the day records the tracker already wrote
+  // keep exactly the shape they had.
+  S.water = (await store.get('water:'+S.date)) || [];
 }
 async function saveDay(){
   await store.set('day:'+S.date, S.entries);
+}
+async function saveWater(){
+  await store.set('water:'+S.date, S.water);
 }
 
 /* Another device changed things underneath us — pick up foods, targets, and
@@ -284,7 +317,7 @@ async function saveDay(){
 async function reloadAll(){
   const cfg = await store.get('config');
   if(cfg && cfg.foods) S.foods = cfg.foods.map(f=>({kind:'food',...f}));
-  if(cfg && cfg.goals) S.goals = cfg.goals;
+  if(cfg && cfg.goals) S.goals = {...DEFAULT_GOALS, ...cfg.goals};
   await loadDay();
 }
 
@@ -302,8 +335,11 @@ async function buildBackup(){
   const keys=(await store.list('day:')).sort();
   const days={};
   for(const k of keys){ days[k.slice(4)] = (await store.get(k)) || []; }
-  return JSON.stringify({app:'daily-log', v:1, exported:new Date().toISOString(),
-                         foods:S.foods, goals:S.goals, days});
+  const wkeys=(await store.list('water:')).sort();
+  const water={};
+  for(const k of wkeys){ water[k.slice(6)] = (await store.get(k)) || []; }
+  return JSON.stringify({app:'daily-log', v:2, exported:new Date().toISOString(),
+                         foods:S.foods, goals:S.goals, days, water});
 }
 
 async function restoreBackup(txt){
@@ -311,10 +347,12 @@ async function restoreBackup(txt){
   try{ d=JSON.parse(txt); }catch(e){ throw new Error('That is not valid backup text'); }
   if(!d || d.app!=='daily-log' || !d.days) throw new Error('That does not look like a Daily Log backup');
   if(Array.isArray(d.foods) && d.foods.length) S.foods=d.foods;
-  if(d.goals) S.goals=d.goals;
+  if(d.goals) S.goals={...DEFAULT_GOALS, ...d.goals};
   await saveConfig();
   let n=0;
   for(const date of Object.keys(d.days)){ await store.set('day:'+date, d.days[date]); n++; }
+  // v1 backups predate water and simply have no such key.
+  for(const date of Object.keys(d.water||{})){ await store.set('water:'+date, d.water[date]); }
   await loadDay();
   return n;
 }
@@ -354,6 +392,8 @@ function render(){
       </div>`:''}
       <div class="editrow"><button class="textbtn" data-sheet="goals">Edit targets</button></div>
     </div>
+
+    ${waterCard()}
 
     <div class="head"><h2>Add</h2><button class="textbtn" data-sheet="library">Manage foods</button></div>
     <div class="chips">
@@ -401,6 +441,33 @@ function render(){
   wire();
 }
 
+function waterCard(){
+  const ml = S.water.reduce((a,w)=>a+w.ml,0);
+  const goal = S.goals.water || 0;
+  const pct = goal>0 ? Math.min(ml/goal*100,100) : 0;
+  const left = goal - ml;
+  return `<div class="watercard">
+    <div class="mtop">
+      <div>
+        <div class="mlabel">Water</div>
+        <div class="mval">${round(ml)}<span>ml</span></div>
+      </div>
+      <div class="mgoal">${goal<=0 ? 'No target set'
+        : left>0 ? `<b>${round(left)}ml</b> left of ${goal}`
+                 : `<b>${round(ml/goal*100)}%</b> of ${goal}`}</div>
+    </div>
+    <div class="track"><div class="fill wat" style="width:${pct}%"></div></div>
+    <div class="chips">
+      ${WATER_PRESETS.map(p=>`<button class="chip" data-water="${p.ml}">${esc(p.name)} <em>${p.ml} ml</em></button>`).join('')}
+      <button class="chip add" data-water-custom>+ Another amount</button>
+    </div>
+    ${S.water.length ? `<div class="wrow">
+      <span>${S.water.length} drink${S.water.length===1?'':'s'} · last was <b>${round(S.water[S.water.length-1].ml)} ml</b></span>
+      <button class="textbtn" data-water-undo>Undo last</button>
+    </div>` : ''}
+  </div>`;
+}
+
 function unitHint(f){
   if(f.manual) return 'you type the numbers';
   if(f.unit==='g') return round(f.cal*100)+' cal / 100g';
@@ -434,6 +501,10 @@ function wire(){
   document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{
     S.entries.splice(+b.dataset.del,1); await saveDay(); render();
   });
+  document.querySelectorAll('[data-water]').forEach(b=>b.onclick=()=>addWater(+b.dataset.water));
+  const wc=document.querySelector('[data-water-custom]'); if(wc) wc.onclick=openWater;
+  const wu=document.querySelector('[data-water-undo]');
+  if(wu) wu.onclick=async()=>{ S.water.pop(); await saveWater(); render(); };
   const c=document.querySelector('[data-clear]');
   if(c) c.onclick=async()=>{ if(confirm('Remove everything logged on this day?')){ S.entries=[]; await saveDay(); render(); } };
 }
@@ -576,7 +647,7 @@ async function lookupNutrition(name){
   let body={};
   try{ body = await r.json(); }catch(e){}
   if(!r.ok) throw new Error(body.error || 'Could not find that — try a more specific name, or enter it manually.');
-  return body;
+  return body.results || [];
 }
 
 function openCustom(){
@@ -593,6 +664,7 @@ function openCustom(){
         <button type="button" id="look">&#128269; Look up</button>
       </div>
       <p class="hint" id="lmsg" style="margin:8px 0 0;display:none"></p>
+      <div class="picks" id="picks" style="display:none"></div>
     </div>
     <div class="grid2">
       <div class="field"><label for="a">Amount</label><input id="a" type="number" inputmode="decimal" step="any" placeholder="1"></div>
@@ -621,16 +693,48 @@ function openCustom(){
     msg.style.color = bad ? 'var(--red)' : 'var(--muted)';
   };
 
+  const picksEl=el.querySelector('#picks');
+
+  // Fill the form from one candidate and remember its per-unit rate so the
+  // amount field can rescale off it.
+  const choose=(r, button)=>{
+    rate={unit:r.unit, cal:r.calories/r.amount, pro:r.protein/r.amount};
+    nameEl.value=r.name;
+    amtEl.value=r.amount; unitEl.value=r.unit;
+    calEl.value=round(r.calories,1); proEl.value=round(r.protein,1);
+    picksEl.querySelectorAll('.pick').forEach(b=>b.classList.toggle('on', b===button));
+    say('Label says '+amtLabel(r.amount,r.unit)+(r.source?', read from '+r.source:'')+
+        '. Change the amount and it rescales; correct anything that looks off.');
+  };
+
   const look=async()=>{
     const name=nameEl.value.trim();
     if(!name) return nameEl.focus();
-    btn.disabled=true; say('Looking it up…');
+    btn.disabled=true; rate=null;
+    picksEl.style.display='none'; picksEl.innerHTML='';
+    say('Searching, then reading the labels…');
     try{
-      const r=await lookupNutrition(name);
-      rate={unit:r.unit, cal:r.calories/r.amount, pro:r.protein/r.amount};
-      amtEl.value=r.amount; unitEl.value=r.unit;
-      calEl.value=round(r.calories,1); proEl.value=round(r.protein,1);
-      say('Found a typical '+amtLabel(r.amount,r.unit)+'. Change the amount and it rescales — correct anything that looks off.');
+      const results=await lookupNutrition(name);
+      if(!results.length) throw new Error('Could not find that — try a more specific name, or enter it manually.');
+
+      picksEl.innerHTML=results.map((r,i)=>`
+        <button type="button" class="pick" data-i="${i}">
+          <span class="pi">
+            <b>${esc(r.name)}</b>
+            <span>${esc(amtLabel(r.amount,r.unit))}${r.source?' · '+esc(r.source):''}</span>
+          </span>
+          <span class="pn">
+            <b>${round(r.calories)}</b>
+            <span>${round(r.protein,1)}g protein</span>
+          </span>
+        </button>`).join('');
+      picksEl.style.display='block';
+      picksEl.querySelectorAll('.pick').forEach(b=>{
+        b.onclick=()=>choose(results[+b.dataset.i], b);
+      });
+
+      if(results.length===1) choose(results[0], picksEl.querySelector('.pick'));
+      else say('Pick the one you had, or edit the numbers yourself.');
     }catch(err){
       rate=null;
       say(err.message, true);
@@ -773,14 +877,51 @@ function openBackup(){
   };
 }
 
+/* ---------------- water ---------------- */
+async function addWater(ml){
+  if(!(ml>0)) return;
+  S.water.push({ml, time:clock()});
+  await saveWater();
+  render();
+}
+
+function openWater(){
+  const el=sheet(`
+    <h3>Water</h3>
+    <div class="sub">Anything that isn't one of the usual two.</div>
+    <div class="field"><label for="wml">How much (ml)</label>
+      <input id="wml" type="number" inputmode="decimal" step="any" min="0" placeholder="250">
+      <div class="quick">${[150,250,330,750].map(q=>`<button class="qbtn" data-q="${q}">${q} ml</button>`).join('')}</div>
+    </div>
+    <div class="actions">
+      <button class="btn ghost" data-x>Cancel</button>
+      <button class="btn" id="go">Add</button>
+    </div>
+  `);
+  const ml=el.querySelector('#wml');
+  el.querySelectorAll('.qbtn').forEach(b=>b.onclick=()=>{
+    ml.value=b.dataset.q;
+    el.querySelectorAll('.qbtn').forEach(x=>x.classList.toggle('on', x===b));
+  });
+  el.querySelector('[data-x]').onclick=close;
+  const add=async()=>{
+    const v=parseFloat(ml.value);
+    if(!v||v<=0) return ml.focus();
+    close(); await addWater(v);
+  };
+  el.querySelector('#go').onclick=add;
+  ml.onkeydown=e=>{ if(e.key==='Enter') add(); };
+}
+
 /* ---------------- targets ---------------- */
 function openGoals(){
   const el=sheet(`
     <h3>Daily targets</h3>
     <div class="sub">Used for the two bars at the top.</div>
-    <div class="grid2">
+    <div class="grid3">
       <div class="field"><label for="gc">Calories</label><input id="gc" type="number" step="any" value="${S.goals.cal}"></div>
       <div class="field"><label for="gp">Protein (g)</label><input id="gp" type="number" step="any" value="${S.goals.pro}"></div>
+      <div class="field"><label for="gw">Water (ml)</label><input id="gw" type="number" step="any" value="${S.goals.water||0}"></div>
     </div>
     <div class="actions">
       <button class="btn ghost" data-x>Cancel</button>
@@ -789,7 +930,9 @@ function openGoals(){
   `);
   el.querySelector('[data-x]').onclick=close;
   el.querySelector('#go').onclick=async()=>{
-    S.goals={cal:parseFloat(el.querySelector('#gc').value)||0, pro:parseFloat(el.querySelector('#gp').value)||0};
+    S.goals={cal:parseFloat(el.querySelector('#gc').value)||0,
+             pro:parseFloat(el.querySelector('#gp').value)||0,
+             water:parseFloat(el.querySelector('#gw').value)||0};
     await saveConfig(); close(); render();
   };
 }
