@@ -226,6 +226,120 @@
   .pick .pn span{font-size:11px;color:var(--pine);font-weight:600}
 </style>
 
+<script type="text/plain" id="gscode">
+/**
+ * Daily Log  ->  Google Sheets
+ *
+ * Setup, once:
+ *   1. Open the Google Sheet you want to log into.
+ *   2. Extensions > Apps Script. Delete whatever is in the editor.
+ *   3. Paste this whole file in and save.
+ *   4. Deploy > New deployment > Web app.
+ *        Execute as:      Me
+ *        Who has access:  Anyone
+ *      Deploy, then approve the permission prompt.
+ *   5. Copy the Web app URL (it ends in /exec) into the tracker's Sheet panel.
+ *
+ * Each push replaces that date's rows, so editing or deleting an item in the
+ * tracker corrects the sheet too.
+ */
+
+// Optional. Put a word here and type the same word in the tracker, and the
+// endpoint will ignore anything that doesn't carry it. Leave '' to skip.
+var SECRET = '';
+
+var TAB_ENTRIES = 'Entries';
+var TAB_DAYS = 'Days';
+
+var ENTRY_HEADERS = ['Date', 'Time', 'Meal', 'Type', 'Item', 'Amount', 'Calories', 'Protein (g)'];
+var DAY_HEADERS = ['Date', 'Calories', 'Protein (g)', 'Breakfast', 'Lunch', 'Dinner',
+                   'Snack', 'Drink calories', 'Water (ml)', 'Items logged'];
+
+function doPost(e) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var body = JSON.parse(e.postData.contents);
+
+    if (SECRET && body.secret !== SECRET) {
+      return reply({ ok: false, error: 'Secret word does not match' });
+    }
+    if (body.ping) {
+      return reply({ ok: true, message: 'Connected to ' + SpreadsheetApp.getActiveSpreadsheet().getName() });
+    }
+
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var entries = tab(ss, TAB_ENTRIES, ENTRY_HEADERS);
+    var days = tab(ss, TAB_DAYS, DAY_HEADERS);
+    var written = 0;
+
+    (body.days || []).forEach(function (day) {
+      removeRowsFor(entries, day.date);
+      removeRowsFor(days, day.date);
+
+      var rows = (day.entries || []).map(function (en) {
+        return [day.date, en.time || '', en.meal || '', en.kind || '', en.name || '',
+                en.amount || '', en.cal || 0, en.pro || 0];
+      });
+
+      if (rows.length) {
+        entries.getRange(entries.getLastRow() + 1, 1, rows.length, ENTRY_HEADERS.length).setValues(rows);
+        days.appendRow([day.date, day.cal, day.pro,
+                        day.meals.Breakfast, day.meals.Lunch, day.meals.Dinner, day.meals.Snack,
+                        day.drinkCal, day.waterMl || 0, rows.length]);
+        written += rows.length;
+      }
+    });
+
+    sortRows(entries, [{ column: 1, ascending: true }, { column: 2, ascending: true }]);
+    sortRows(days, [{ column: 1, ascending: true }]);
+
+    return reply({ ok: true, rows: written });
+  } catch (err) {
+    return reply({ ok: false, error: String(err) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function doGet() {
+  return reply({ ok: true, message: 'Daily Log endpoint is live. The tracker posts here.' });
+}
+
+function tab(ss, name, headers) {
+  var sh = ss.getSheetByName(name);
+  if (!sh) sh = ss.insertSheet(name);
+  if (sh.getLastRow() === 0) {
+    sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function removeRowsFor(sh, date) {
+  var last = sh.getLastRow();
+  if (last < 2) return;
+  var col = sh.getRange(2, 1, last - 1, 1).getValues();
+  for (var i = col.length - 1; i >= 0; i--) {
+    if (asDateKey(col[i][0]) === date) sh.deleteRow(i + 2);
+  }
+}
+
+function asDateKey(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  return String(v).trim();
+}
+
+function sortRows(sh, spec) {
+  var last = sh.getLastRow();
+  if (last > 2) sh.getRange(2, 1, last - 1, sh.getLastColumn()).sort(spec);
+}
+
+function reply(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+</script>
+
 <div class="wrap" id="app"><div class="loading">Loading your log…</div></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -274,7 +388,8 @@ const MEALS = ['Breakfast','Lunch','Dinner','Snack'];
 
 /* ---------------- state ---------------- */
 const S = {date:key(new Date()), foods:[], goals:{...DEFAULT_GOALS}, entries:[], water:[], seeded:[],
-           syncState:{k:'idle',msg:'Loading…'}};
+           sync:{url:'',secret:''}, syncState:{k:'idle',msg:'Loading…'},
+           sheetState:{k:'off',msg:'No sheet connected'}};
 
 function key(d){
   return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -304,6 +419,8 @@ async function boot(){
   const cfg = await store.get('config');
   S.foods = (cfg && cfg.foods) ? cfg.foods.map(f=>({kind:'food',...f})) : DEFAULT_FOODS.map(f=>({...f}));
   S.seeded = (cfg && cfg.seeded) ? cfg.seeded.slice() : [];
+  S.sync   = {url:'', secret:'', ...(cfg && cfg.sync)};
+  if(S.sync.url) S.sheetState={k:'idle',msg:'Connected — nothing sent yet this session'};
   // Spread over the defaults, not instead of them: a config saved before water
   // existed has no water target, and a bare assignment would leave it undefined.
   S.goals = {...DEFAULT_GOALS, ...(cfg && cfg.goals)};
@@ -327,7 +444,7 @@ function applySeeds(){
   return changed;
 }
 
-async function saveConfig(){ await store.set('config',{foods:S.foods,goals:S.goals,seeded:S.seeded}); }
+async function saveConfig(){ await store.set('config',{foods:S.foods,goals:S.goals,seeded:S.seeded,sync:S.sync}); }
 async function loadDay(){
   const raw = (await store.get('day:'+S.date)) || [];
   S.entries = raw.map(e=>({meal:'Snack', kind:'food', ...e}));
@@ -337,9 +454,11 @@ async function loadDay(){
 }
 async function saveDay(){
   await store.set('day:'+S.date, S.entries);
+  queueSheet();
 }
 async function saveWater(){
   await store.set('water:'+S.date, S.water);
+  queueSheet();
 }
 
 /* Another device changed things underneath us — pick up foods, targets, and
@@ -349,7 +468,101 @@ async function reloadAll(){
   if(cfg && cfg.foods) S.foods = cfg.foods.map(f=>({kind:'food',...f}));
   if(cfg && cfg.goals) S.goals = {...DEFAULT_GOALS, ...cfg.goals};
   if(cfg && cfg.seeded) S.seeded = cfg.seeded.slice();
+  if(cfg && cfg.sync) S.sync = {url:'', secret:'', ...cfg.sync};
   await loadDay();
+}
+
+/* ---------------- google sheet ---------------- */
+/* The sheet is a mirror, not the source of truth — Supabase is. Pushes are
+   fire-and-forget and debounced, so a burst of logging is one write, and a
+   failed push never blocks saving. */
+let sheetTimer=null;
+
+function dayPayload(dateKey, entries, water){
+  const meals={}; MEALS.forEach(m=>meals[m]=round(entries.filter(e=>e.meal===m).reduce((a,e)=>a+e.cal,0)));
+  return {
+    date: dateKey,
+    cal: round(entries.reduce((a,e)=>a+e.cal,0)),
+    pro: round(entries.reduce((a,e)=>a+e.pro,0),1),
+    meals,
+    drinkCal: round(entries.filter(e=>e.kind==='drink').reduce((a,e)=>a+e.cal,0)),
+    waterMl: round((water||[]).reduce((a,w)=>a+w.ml,0)),
+    entries: [
+      ...entries.map(e=>({time:e.time||'', meal:e.meal||'', kind:e.kind||'food', name:e.name,
+                          amount:e.amountLabel||'', cal:round(e.cal), pro:round(e.pro,1)})),
+      ...(water||[]).map(w=>({time:w.time||'', meal:'', kind:'water', name:'Water',
+                              amount:round(w.ml)+' ml', cal:0, pro:0}))
+    ]
+  };
+}
+
+async function postSheet(payload){
+  if(!S.sync.url) return {ok:false, error:'No sheet connected'};
+  const {data} = await Sync.client.auth.getSession();
+  const token = data.session && data.session.access_token;
+  if(!token) return {ok:false, error:'Sign in again, then retry.'};
+  try{
+    const r=await fetch('/api/sheets-push', {
+      method:'POST',
+      headers:{'content-type':'application/json', authorization:'Bearer '+token},
+      body: JSON.stringify({url:S.sync.url, secret:S.sync.secret||'', ...payload})
+    });
+    return await r.json();
+  }catch(err){
+    return {ok:false, error:'Could not reach the server — '+(err.message||'offline')};
+  }
+}
+
+function queueSheet(){
+  if(!S.sync.url) return;
+  clearTimeout(sheetTimer);
+  setSheet('idle','Sending to the sheet…');
+  sheetTimer=setTimeout(()=>{
+    pushDays([{date:S.date, entries:S.entries, water:S.water}]);
+  }, 1500);
+}
+
+async function pushDays(days, label){
+  if(!S.sync.url) return {ok:false, error:'No sheet connected'};
+  const res=await postSheet({days:days.map(d=>dayPayload(d.date,d.entries,d.water))});
+  const stamp=new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+  if(res.ok) setSheet('ok', (label||'Sheet updated')+' at '+stamp);
+  else setSheet('err', res.error||'The sheet rejected it');
+  return res;
+}
+
+async function pushAllDays(){
+  const keys=(await store.list('day:')).sort();
+  const waterKeys=(await store.list('water:')).sort();
+  const dates=[...new Set([...keys.map(k=>k.slice(4)), ...waterKeys.map(k=>k.slice(6))])].sort();
+  if(!dates.length) return {ok:false, error:'Nothing logged yet'};
+
+  const days=[];
+  for(const date of dates){
+    days.push({
+      date,
+      entries: ((await store.get('day:'+date))||[]).map(e=>({meal:'Snack',kind:'food',...e})),
+      water: (await store.get('water:'+date))||[]
+    });
+  }
+  // Apps Script has an execution time limit, so send in batches rather than
+  // one request carrying a year of days.
+  let last={ok:true};
+  for(let i=0;i<days.length;i+=25){
+    const chunk=days.slice(i,i+25);
+    last=await pushDays(chunk, chunk.length+' day'+(chunk.length===1?'':'s')+' sent');
+    if(!last.ok) break;
+  }
+  return last;
+}
+
+function setSheet(k,msg){
+  S.sheetState={k,msg};
+  const bar=document.getElementById('sheetline');
+  if(bar){
+    bar.className='syncbar '+(k==='ok'?'ok':k==='err'?'err':'');
+    bar.querySelector('.st').textContent=msg;
+  }
 }
 
 /* ---------------- sync status ---------------- */
@@ -408,7 +621,7 @@ async function buildBackup(){
   const water={};
   for(const k of wkeys){ water[k.slice(6)] = (await store.get(k)) || []; }
   return JSON.stringify({app:'daily-log', v:2, exported:new Date().toISOString(),
-                         foods:S.foods, goals:S.goals, days, water});
+                         foods:S.foods, goals:S.goals, sync:S.sync, days, water});
 }
 
 async function restoreBackup(txt){
@@ -417,6 +630,7 @@ async function restoreBackup(txt){
   if(!d || d.app!=='daily-log' || !d.days) throw new Error('That does not look like a Daily Log backup');
   if(Array.isArray(d.foods) && d.foods.length) S.foods=d.foods;
   if(d.goals) S.goals={...DEFAULT_GOALS, ...d.goals};
+  if(d.sync && d.sync.url) S.sync={url:'', secret:'', ...d.sync};
   await saveConfig();
   let n=0;
   for(const date of Object.keys(d.days)){ await store.set('day:'+date, d.days[date]); n++; }
@@ -506,6 +720,12 @@ function render(){
       <button class="textbtn" data-sheet="account">Account</button>
       <button class="textbtn" data-sheet="backup">Backup</button>
     </div>
+
+    <div class="syncbar ${S.sheetState.k==='ok'?'ok':S.sheetState.k==='err'?'err':''}" id="sheetline" style="margin-top:9px">
+      <span class="dot"></span>
+      <span class="st">${esc(S.sheetState.msg)}</span>
+      <button class="textbtn" data-sheet="gsheet">${S.sync.url?'Sheet settings':'Connect a sheet'}</button>
+    </div>
   `;
   wire();
 }
@@ -565,7 +785,7 @@ function wire(){
   document.querySelectorAll('[data-nav]').forEach(b=>b.onclick=()=>shift(+b.dataset.nav));
   const t=document.querySelector('[data-today]'); if(t) t.onclick=()=>{S.date=key(new Date());loadDay().then(render)};
   document.querySelectorAll('[data-food]').forEach(b=>b.onclick=()=>openAmount(b.dataset.food));
-  document.querySelectorAll('[data-sheet]').forEach(b=>b.onclick=()=>({goals:openGoals,custom:openCustom,library:openLibrary,account:openAccount,backup:openBackup}[b.dataset.sheet])());
+  document.querySelectorAll('[data-sheet]').forEach(b=>b.onclick=()=>({goals:openGoals,custom:openCustom,library:openLibrary,account:openAccount,backup:openBackup,gsheet:openGSheet}[b.dataset.sheet])());
   document.querySelectorAll('[data-move]').forEach(b=>b.onclick=()=>openMove(+b.dataset.move));
   document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{
     S.entries.splice(+b.dataset.del,1); await saveDay(); render();
@@ -877,6 +1097,66 @@ function copyText(text, btn, done){
     try{ document.execCommand('copy'); ok(); }catch(e){ alert('Select the text and copy it manually.'); }
     ta.remove();
   }
+}
+
+/* ---------------- google sheet panel ---------------- */
+function openGSheet(){
+  const el=sheet(`
+    <h3>Google Sheet</h3>
+    <div class="sub">Every save pushes that day to your sheet, replacing the rows already there for that date.</div>
+    <ol class="steps">
+      <li>Open the sheet you want to log into, then <b>Extensions &rsaquo; Apps Script</b>.</li>
+      <li>Clear the editor, paste the script below, and save.</li>
+      <li><b>Deploy &rsaquo; New deployment &rsaquo; Web app</b>. Execute as <b>Me</b>, access <b>Anyone</b>. Approve the prompt.</li>
+      <li>Copy the deployment URL — it ends in <code>/exec</code> — and paste it here.</li>
+    </ol>
+    <div class="row2" style="margin:0 0 16px">
+      <button class="btn ghost" id="cpscript">Copy the script</button>
+    </div>
+    <div class="field"><label for="su">Web app URL</label>
+      <input id="su" value="${esc(S.sync.url)}" placeholder="https://script.google.com/macros/s/…/exec"></div>
+    <div class="field"><label for="ss">Secret word (optional)</label>
+      <input id="ss" value="${esc(S.sync.secret||'')}" placeholder="Only if you set one in the script"></div>
+    <div class="statusbox ${S.sheetState.k==='ok'?'ok':S.sheetState.k==='err'?'err':''}" id="sbox">${esc(S.sheetState.msg)}</div>
+    <div class="actions">
+      <button class="btn ghost" data-x>Close</button>
+      <button class="btn" id="save">Save and test</button>
+    </div>
+    <div class="row2">
+      <button class="btn ghost" id="all">Send every day</button>
+    </div>
+    <p class="hint" style="margin:14px 0 0">Access must be <b>Anyone</b> — with <b>Only myself</b> Google answers
+    with a sign-in page instead of writing the row. Clearing the URL turns the sheet off.</p>
+  `);
+  const box=el.querySelector('#sbox');
+  const say=(k,m)=>{ box.className='statusbox '+(k==='ok'?'ok':k==='err'?'err':''); box.textContent=m; };
+
+  el.querySelector('#cpscript').onclick=e=>copyText(document.getElementById('gscode').textContent.trim(), e.target, 'Script copied');
+  el.querySelector('[data-x]').onclick=close;
+
+  el.querySelector('#save').onclick=async()=>{
+    S.sync={url:el.querySelector('#su').value.trim(), secret:el.querySelector('#ss').value.trim()};
+    await saveConfig();
+    if(!S.sync.url){ setSheet('off','No sheet connected'); say('','Cleared. Nothing will be sent.'); return render(); }
+    say('','Testing…');
+    const r=await postSheet({ping:true});
+    if(r.ok){
+      setSheet('ok','Connected');
+      say('ok', r.message || 'Connected.');
+      await pushDays([{date:S.date, entries:S.entries, water:S.water}], 'Today sent');
+    } else {
+      setSheet('err', r.error);
+      say('err', r.error);
+    }
+    render();
+  };
+
+  el.querySelector('#all').onclick=async()=>{
+    if(!S.sync.url) return say('err','Save a web app URL first.');
+    say('','Sending every saved day…');
+    const r=await pushAllDays();
+    say(r.ok?'ok':'err', r.ok?'All saved days sent.':r.error);
+  };
 }
 
 /* ---------------- account ---------------- */
