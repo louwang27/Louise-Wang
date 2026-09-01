@@ -361,6 +361,44 @@ function setSync(k,msg){
     bar.querySelector('.st').textContent=msg;
   }
 }
+/* ---------------- spreadsheet export ---------------- */
+/* One row per logged item, every day, oldest first. Water comes through as its
+   own rows typed 'water' so it is visible without muddling the calorie column. */
+async function buildRows(){
+  const byDate={};
+  const add=(date,row)=>{ (byDate[date]=byDate[date]||[]).push(row); };
+
+  for(const k of await store.list('day:')){
+    const date=k.slice(4);
+    ((await store.get(k))||[]).forEach(e=>add(date,
+      [date, e.time||'', e.meal||'Snack', e.kind||'food', e.name, e.amountLabel||'', round(e.cal), round(e.pro,1)]));
+  }
+  for(const k of await store.list('water:')){
+    const date=k.slice(6);
+    ((await store.get(k))||[]).forEach(w=>add(date,
+      [date, w.time||'', '', 'water', 'Water', round(w.ml)+' ml', 0, 0]));
+  }
+
+  const rows=[['Date','Time','Meal','Type','Item','Amount','Calories','Protein (g)']];
+  Object.keys(byDate).sort().forEach(d=>rows.push(...byDate[d]));
+  return rows;
+}
+
+function csvCell(v){
+  const s=String(v==null?'':v);
+  return /[",\r\n]/.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s;
+}
+
+function downloadFile(text, name, mime){
+  // The BOM is what stops Excel mangling non-ASCII when it opens a CSV.
+  const blob=new Blob(['﻿'+text], {type:mime+';charset=utf-8'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url; a.download=name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url), 1000);
+}
+
 /* ---------------- backup / restore ---------------- */
 async function buildBackup(){
   const keys=(await store.list('day:')).sort();
@@ -690,10 +728,10 @@ function openCustom(){
     <h3>Something else</h3>
     <div class="sub">A one-off entry, just for today.</div>
     <div class="field"><label for="n">Name</label>
-      <div class="lookup">
+      ${window.LOOKUP_ENABLED ? `<div class="lookup">
         <input id="n" placeholder="Oxtail soup, restaurant">
         <button type="button" id="look">&#128269; Look up</button>
-      </div>
+      </div>` : `<input id="n" placeholder="Oxtail soup, restaurant">`}
       <p class="hint" id="lmsg" style="margin:8px 0 0;display:none"></p>
       <div class="picks" id="picks" style="display:none"></div>
     </div>
@@ -771,8 +809,10 @@ function openCustom(){
       say(err.message, true);
     }finally{ btn.disabled=false; }
   };
-  btn.onclick=look;
-  nameEl.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); look(); } };
+  if(btn){
+    btn.onclick=look;
+    nameEl.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); look(); } };
+  }
 
   amtEl.oninput=()=>{
     if(!rate) return;                       // nothing looked up, leave typed numbers alone
@@ -867,6 +907,15 @@ function openBackup(){
     <h3>Move or back up your log</h3>
     <div class="sub">A copy you keep yourself, separate from the account your log syncs through.</div>
 
+    <div class="field"><label>Spreadsheet</label>
+      <div class="row2" style="margin:0">
+        <button class="btn ghost" id="csv">Download CSV</button>
+        <button class="btn ghost" id="tsv">Copy rows</button>
+      </div>
+      <p class="hint" style="margin:9px 0 0">One row per item, every day, water included. The CSV opens
+      in Excel or Numbers; <b>Copy rows</b> pastes straight into Google Sheets.</p>
+    </div>
+
     <div class="field"><label for="bk">Your data</label>
       <textarea id="bk" readonly>Gathering…</textarea></div>
     <div class="row2" style="margin:-4px 0 20px">
@@ -889,6 +938,20 @@ function openBackup(){
 
   buildBackup().then(t=>{ el.querySelector('#bk').value=t; })
                .catch(()=>{ el.querySelector('#bk').value='Could not read your saved days.'; });
+
+  el.querySelector('#csv').onclick=async()=>{
+    const rows=await buildRows();
+    if(rows.length<2) return say('err','Nothing logged yet.');
+    downloadFile(rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),
+                 'daily-log-'+key(new Date())+'.csv', 'text/csv');
+    say('ok', (rows.length-1)+' rows downloaded.');
+  };
+  el.querySelector('#tsv').onclick=async e=>{
+    const rows=await buildRows();
+    if(rows.length<2) return say('err','Nothing logged yet.');
+    copyText(rows.map(r=>r.join('\t')).join('\n'), e.target, 'Rows copied');
+    say('ok','Copied. Paste into a sheet — it lands in columns.');
+  };
 
   el.querySelector('#cp').onclick=e=>{
     const t=el.querySelector('#bk').value;

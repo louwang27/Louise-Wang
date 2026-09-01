@@ -19,7 +19,8 @@ The calorie and protein tracker from the Claude artifact, running as a normal we
 
 - **Storage.** The artifact used `window.storage`, which only exists inside Claude.ai. That's now Supabase behind the same async `store` interface, with a `localStorage` copy so the app still opens offline.
 - **Google Sheets sync is gone**, replaced by real sync. The Sheets bridge only ever pushed — nothing read back — so it was a backup, not sync. JSON backup/restore is still there under **Backup**.
-- **AI nutrition lookup is new.** It wasn't in the artifact at all, despite the spec describing it. "+ Something else" now has a **Look up** button.
+- **AI nutrition lookup is new**, and currently **off** — see `LOOKUP_ENABLED` in `config.js`. It needs an Anthropic API key, which needs an account outside `upenn.edu`, since Penn blocks new organizations on its domain. The code is all still here; set the flag to `true` once a key is in Vercel.
+- **Spreadsheet export added.** Under **Backup**: **Download CSV** for Excel or Numbers, **Copy rows** to paste straight into Google Sheets. One row per item across every day, water included as its own rows.
 - **`egg` added** to the unit list, per the spec.
 - **Water tracking added.** One-tap 500 ml and 1000 ml buttons plus a custom amount, its own daily target, and undo. Stored under `water:<date>` keys so existing day records keep their shape.
 
