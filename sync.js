@@ -191,7 +191,8 @@
       "<p>Sign in and your log follows you to any device.</p>" +
       '<form id="sync-form">' +
       '<input id="sync-email" type="email" required placeholder="you@example.com" autocomplete="email">' +
-      '<button type="submit">Email me a sign-in link</button>' +
+      '<input id="sync-pass" type="password" required placeholder="Password" autocomplete="current-password">' +
+      '<button type="submit">Sign in</button>' +
       "</form>" +
       '<p id="sync-msg">' + (message || "") + "</p>" +
       "</div>";
@@ -199,26 +200,32 @@
 
     var form = document.getElementById("sync-form");
     var msg = document.getElementById("sync-msg");
+
+    // Password rather than a magic link, deliberately. Magic links depend on
+    // the project's Site URL, expire, are single-use, and are capped at a
+    // couple of emails an hour on the free tier — four ways to be locked out
+    // of your own tracker. A password has none of those failure modes.
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       var button = form.querySelector("button");
       button.disabled = true;
       msg.className = "";
-      msg.textContent = "Sending…";
+      msg.textContent = "Signing in…";
       client.auth
-        .signInWithOtp({
+        .signInWithPassword({
           email: document.getElementById("sync-email").value.trim(),
-          options: { emailRedirectTo: window.location.origin + window.location.pathname },
+          password: document.getElementById("sync-pass").value,
         })
         .then(function (res) {
           if (res.error) throw res.error;
-          msg.className = "good";
-          msg.textContent = "Check your email — the link opens straight into your log.";
+          // onAuthStateChange takes it from here: removes this screen and loads.
         })
         .catch(function (err) {
           button.disabled = false;
           msg.className = "bad";
-          msg.textContent = err.message || "Could not send the link. Try again.";
+          msg.textContent = /invalid login/i.test(err.message || "")
+            ? "That email and password don’t match an account."
+            : err.message || "Could not sign in. Try again.";
         });
     });
   }

@@ -31,11 +31,11 @@ Steps 1 and 2 mean creating accounts and entering passwords, so they're yours to
 1. Create a free project at [supabase.com](https://supabase.com).
 2. **SQL Editor → New query**, paste all of `schema.sql`, run it.
 3. **Project Settings → Data API** for the URL, **API Keys** for the `anon` key. Put both in `config.js`.
-4. **Authentication → URL Configuration**: add your Vercel URL to *Redirect URLs*, or the emailed sign-in link will bounce.
+4. **Authentication → Users → Add user → Create new user.** Enter your email and a password, and tick **Auto Confirm User**. That's the account you sign in with.
 
 The anon key is public by design and safe to commit — it only grants what the row-level rules in `schema.sql` allow, which is "rows belonging to whoever is signed in". The **service_role** key must never go in this repo.
 
-Supabase's built-in email sender is rate-limited to a few messages per hour. Enough for signing yourself in on a few devices; if links stop arriving, that's the first thing to check.
+Sign-in is email and password, not a magic link. Magic links depend on the project's Site URL being right, expire, are single-use, and the built-in mailer only sends a couple of messages an hour on the free tier — four separate ways to be locked out of your own tracker. Nothing here sends email, so none of that applies. Adding users is a dashboard action; there's no self-serve sign-up, which is fine for a personal tracker.
 
 ### 2. Vercel
 
