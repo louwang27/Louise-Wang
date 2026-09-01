@@ -254,13 +254,26 @@ const DEFAULT_FOODS = [
   {id:'salmon',name:'Salmon',                    unit:'g',      kind:'food', cal:1.76,  pro:0.185, quick:[113,142,170]},
   {id:'oxtail',name:'Oxtail soup',               unit:'bowl',   kind:'food', manual:true, cal:366, pro:31, quick:[]}
 ];
+/* Foods added after the first release. DEFAULT_FOODS only seeds a brand-new
+   account, so anything added later has to come through here to reach a library
+   that is already saved. Each id is recorded once in config.seeded, so removing
+   one of these makes it stay removed rather than returning on the next load. */
+const SEED_FOODS = [
+  // Single quick amount on purpose: openAmount() opens at quick[1] when there
+  // is one, and one scoop is the likelier default here than two.
+  {id:'greens',  name:'Super greens mix',            unit:'scoop', kind:'food', cal:40, pro:12, quick:[1]},
+  // Front of the jar only gives 5g creatine and 180 gummies — no calorie or
+  // protein figures. Left as type-it-in until the Supplement Facts panel is to
+  // hand, rather than seeding numbers that would quietly be wrong every day.
+  {id:'creatine',name:'Zena Creatine + D3/K2 gummies', unit:'piece', kind:'food', manual:true, cal:0, pro:0, quick:[]}
+];
 const DEFAULT_GOALS = {cal:2000, pro:150, water:2000};
 const WATER_PRESETS = [{ml:500, name:'Water bottle'}, {ml:1000, name:'Hydroflask'}];
 const UNITS = ['g','oz','shrimp','piece','cup','bowl','serving','ml','fl oz','slice','scoop','egg'];
 const MEALS = ['Breakfast','Lunch','Dinner','Snack'];
 
 /* ---------------- state ---------------- */
-const S = {date:key(new Date()), foods:[], goals:{...DEFAULT_GOALS}, entries:[], water:[],
+const S = {date:key(new Date()), foods:[], goals:{...DEFAULT_GOALS}, entries:[], water:[], seeded:[],
            syncState:{k:'idle',msg:'Loading…'}};
 
 function key(d){
@@ -290,14 +303,31 @@ async function boot(){
 
   const cfg = await store.get('config');
   S.foods = (cfg && cfg.foods) ? cfg.foods.map(f=>({kind:'food',...f})) : DEFAULT_FOODS.map(f=>({...f}));
+  S.seeded = (cfg && cfg.seeded) ? cfg.seeded.slice() : [];
   // Spread over the defaults, not instead of them: a config saved before water
   // existed has no water target, and a bare assignment would leave it undefined.
   S.goals = {...DEFAULT_GOALS, ...(cfg && cfg.goals)};
-  if(!cfg) await saveConfig();
+  // Call applySeeds() first, not inside an || — short-circuiting past it on a
+  // brand-new account meant the seeded foods never got added there.
+  const seededNow = applySeeds();
+  if(!cfg || seededNow) await saveConfig();
   await loadDay();
   render();
 }
-async function saveConfig(){ await store.set('config',{foods:S.foods,goals:S.goals}); }
+
+/* Offer each SEED_FOODS entry exactly once. Returns true if anything changed. */
+function applySeeds(){
+  let changed=false;
+  SEED_FOODS.forEach(s=>{
+    if(S.seeded.indexOf(s.id)!==-1) return;          // already offered; respect a deletion
+    if(!S.foods.some(f=>f.id===s.id)) S.foods.push({...s});
+    S.seeded.push(s.id);
+    changed=true;
+  });
+  return changed;
+}
+
+async function saveConfig(){ await store.set('config',{foods:S.foods,goals:S.goals,seeded:S.seeded}); }
 async function loadDay(){
   const raw = (await store.get('day:'+S.date)) || [];
   S.entries = raw.map(e=>({meal:'Snack', kind:'food', ...e}));
@@ -318,6 +348,7 @@ async function reloadAll(){
   const cfg = await store.get('config');
   if(cfg && cfg.foods) S.foods = cfg.foods.map(f=>({kind:'food',...f}));
   if(cfg && cfg.goals) S.goals = {...DEFAULT_GOALS, ...cfg.goals};
+  if(cfg && cfg.seeded) S.seeded = cfg.seeded.slice();
   await loadDay();
 }
 
