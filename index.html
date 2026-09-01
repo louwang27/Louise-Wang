@@ -91,6 +91,7 @@
   .wrow{display:flex;align-items:center;justify-content:space-between;gap:10px;
     margin-top:13px;padding-top:12px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
   .wrow b{color:var(--ink);font-weight:600}
+  .wacts{display:flex;gap:14px;flex:none}
 
   /* ---- meal groups ---- */
   .group{margin-bottom:16px}
@@ -381,7 +382,14 @@ const SEED_FOODS = [
   // hand, rather than seeding numbers that would quietly be wrong every day.
   {id:'creatine',name:'Zena Creatine + D3/K2 gummies', unit:'piece', kind:'food', manual:true, cal:0, pro:0, quick:[]}
 ];
-const DEFAULT_GOALS = {cal:2000, pro:150, water:2000};
+const DEFAULT_GOALS = {cal:2000, pro:150, water:4000};
+const WATER_GOAL_PRESETS = [2000, 2500, 3000, 3500, 4000];
+
+/* One-time adjustments to an already-saved config. Same idea as SEED_FOODS:
+   applied once each, recorded by id, so they don't fight a later manual change. */
+const ONE_TIME = [
+  {id:'water-4000', apply:()=>{ S.goals.water = 4000; }}
+];
 const WATER_PRESETS = [{ml:500, name:'Water bottle'}, {ml:1000, name:'Hydroflask'}];
 const UNITS = ['g','oz','shrimp','piece','cup','bowl','serving','ml','fl oz','slice','scoop','egg'];
 const MEALS = ['Breakfast','Lunch','Dinner','Snack'];
@@ -424,12 +432,25 @@ async function boot(){
   // Spread over the defaults, not instead of them: a config saved before water
   // existed has no water target, and a bare assignment would leave it undefined.
   S.goals = {...DEFAULT_GOALS, ...(cfg && cfg.goals)};
-  // Call applySeeds() first, not inside an || — short-circuiting past it on a
-  // brand-new account meant the seeded foods never got added there.
+  // Both called before the ||, never inside it — short-circuiting past one of
+  // these is exactly the bug that stopped seeded foods reaching new accounts.
   const seededNow = applySeeds();
-  if(!cfg || seededNow) await saveConfig();
+  const tweakedNow = applyOneTime();
+  if(!cfg || seededNow || tweakedNow) await saveConfig();
   await loadDay();
   render();
+}
+
+/* Run each ONE_TIME tweak exactly once. Returns true if anything changed. */
+function applyOneTime(){
+  let changed=false;
+  ONE_TIME.forEach(t=>{
+    if(S.seeded.indexOf(t.id)!==-1) return;
+    t.apply();
+    S.seeded.push(t.id);
+    changed=true;
+  });
+  return changed;
 }
 
 /* Offer each SEED_FOODS entry exactly once. Returns true if anything changed. */
@@ -750,10 +771,15 @@ function waterCard(){
       ${WATER_PRESETS.map(p=>`<button class="chip" data-water="${p.ml}">${esc(p.name)} <em>${p.ml} ml</em></button>`).join('')}
       <button class="chip add" data-water-custom>+ Another amount</button>
     </div>
-    ${S.water.length ? `<div class="wrow">
-      <span>${S.water.length} drink${S.water.length===1?'':'s'} · last was <b>${round(S.water[S.water.length-1].ml)} ml</b></span>
-      <button class="textbtn" data-water-undo>Undo last</button>
-    </div>` : ''}
+    <div class="wrow">
+      <span>${S.water.length
+        ? `${S.water.length} drink${S.water.length===1?'':'s'} · last was <b>${round(S.water[S.water.length-1].ml)} ml</b>`
+        : goal>0 ? `Target <b>${round(goal)} ml</b>` : 'No daily target'}</span>
+      <span class="wacts">
+        ${S.water.length?'<button class="textbtn" data-water-undo>Undo last</button>':''}
+        <button class="textbtn" data-water-goal>Change target</button>
+      </span>
+    </div>
   </div>`;
 }
 
@@ -794,6 +820,7 @@ function wire(){
   const wc=document.querySelector('[data-water-custom]'); if(wc) wc.onclick=openWater;
   const wu=document.querySelector('[data-water-undo]');
   if(wu) wu.onclick=async()=>{ S.water.pop(); await saveWater(); render(); };
+  const wg=document.querySelector('[data-water-goal]'); if(wg) wg.onclick=openWaterGoal;
   const c=document.querySelector('[data-clear]');
   if(c) c.onclick=async()=>{ if(confirm('Remove everything logged on this day?')){ S.entries=[]; await saveDay(); render(); } };
 }
@@ -1257,6 +1284,41 @@ async function addWater(ml){
   S.water.push({ml, time:clock()});
   await saveWater();
   render();
+}
+
+function openWaterGoal(){
+  const el=sheet(`
+    <h3>Water target</h3>
+    <div class="sub">How much you're aiming for in a day.</div>
+    <div class="field"><label for="wg">Target (ml)</label>
+      <input id="wg" type="number" inputmode="decimal" step="any" min="0" value="${round(S.goals.water||0)}">
+      <div class="quick">${WATER_GOAL_PRESETS.map(q=>
+        `<button class="qbtn ${q===round(S.goals.water)?'on':''}" data-q="${q}">${q/1000} L</button>`).join('')}</div>
+      <p class="hint" id="wghint" style="margin:9px 0 0"></p>
+    </div>
+    <div class="actions">
+      <button class="btn ghost" data-x>Cancel</button>
+      <button class="btn" id="go">Save target</button>
+    </div>
+  `);
+  const wg=el.querySelector('#wg'), hint=el.querySelector('#wghint');
+  const show=()=>{
+    const v=parseFloat(wg.value)||0;
+    hint.textContent = v>0
+      ? (v/1000).toFixed(2).replace(/\.?0+$/,'')+' L — about '+
+        WATER_PRESETS.map(p=>round(v/p.ml,1)+' × '+p.name.toLowerCase()).join(', or ')
+      : 'Set to 0 to hide the target.';
+    el.querySelectorAll('.qbtn').forEach(b=>b.classList.toggle('on', parseFloat(b.dataset.q)===v));
+  };
+  wg.oninput=show; show();
+  el.querySelectorAll('.qbtn').forEach(b=>b.onclick=()=>{ wg.value=b.dataset.q; show(); });
+  el.querySelector('[data-x]').onclick=close;
+  const save=async()=>{
+    S.goals={...S.goals, water:parseFloat(wg.value)||0};
+    await saveConfig(); close(); render();
+  };
+  el.querySelector('#go').onclick=save;
+  wg.onkeydown=e=>{ if(e.key==='Enter') save(); };
 }
 
 function openWater(){
