@@ -105,16 +105,24 @@ function clean(r) {
   return { name, unit, amount, calories, protein, source };
 }
 
-async function callerIsSignedIn(token) {
+// Null when the caller checks out, otherwise a message naming the actual cause.
+async function whyNotSignedIn(token) {
   const { SUPABASE_URL, SUPABASE_ANON_KEY } = process.env;
-  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return false;
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+    return "The server is missing SUPABASE_URL / SUPABASE_ANON_KEY. Add them in Vercel’s environment variables, then redeploy.";
+  }
+  if (!token) return "You’re not signed in on this device.";
   try {
     const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
       headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` },
     });
-    return r.ok;
-  } catch {
-    return false;
+    if (r.ok) return null;
+    if (r.status === 401 || r.status === 403) {
+      return "Your session has expired — sign out and back in, then retry.";
+    }
+    return "Supabase rejected the check (" + r.status + ").";
+  } catch (err) {
+    return "Could not reach Supabase from the server — " + (err.message || "no response");
   }
 }
 
@@ -129,9 +137,8 @@ export default async function handler(req, res) {
 
   const header = req.headers.authorization || "";
   const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
-  if (!token || !(await callerIsSignedIn(token))) {
-    return res.status(401).json({ error: "Sign in again, then retry the lookup." });
-  }
+  const problem = await whyNotSignedIn(token);
+  if (problem) return res.status(401).json({ error: problem });
 
   const name = String(req.body?.name ?? "").trim();
   if (!name) return res.status(400).json({ error: "Type what you ate first." });

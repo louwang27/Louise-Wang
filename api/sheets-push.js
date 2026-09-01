@@ -13,16 +13,27 @@
 
 const SCRIPT_HOST = "script.google.com";
 
-async function callerIsSignedIn(token) {
+// Returns null when the caller checks out, or a message saying exactly which
+// step failed. Collapsing these into one "sign in again" is what made this
+// impossible to diagnose: a missing environment variable and an expired token
+// looked identical from the app, and only one of them is fixed by signing in.
+async function whyNotSignedIn(token) {
   const { SUPABASE_URL, SUPABASE_ANON_KEY } = process.env;
-  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return false;
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+    return "The server is missing SUPABASE_URL / SUPABASE_ANON_KEY. Add them in Vercel’s environment variables, then redeploy.";
+  }
+  if (!token) return "You’re not signed in on this device.";
   try {
     const r = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
       headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` },
     });
-    return r.ok;
-  } catch {
-    return false;
+    if (r.ok) return null;
+    if (r.status === 401 || r.status === 403) {
+      return "Your session has expired — sign out and back in, then retry.";
+    }
+    return "Supabase rejected the check (" + r.status + "). Check the keys in Vercel match the project.";
+  } catch (err) {
+    return "Could not reach Supabase from the server — " + (err.message || "no response");
   }
 }
 
@@ -34,9 +45,8 @@ export default async function handler(req, res) {
 
   const header = req.headers.authorization || "";
   const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
-  if (!token || !(await callerIsSignedIn(token))) {
-    return res.status(401).json({ ok: false, error: "Sign in again, then retry." });
-  }
+  const problem = await whyNotSignedIn(token);
+  if (problem) return res.status(401).json({ ok: false, error: problem });
 
   const { url, secret, days, ping } = req.body || {};
 
