@@ -106,10 +106,26 @@
   .exhead .en{font-family:'Fraunces',serif;font-size:16px;font-weight:600;letter-spacing:-.01em}
   .exhead .ep{font-size:11px;color:var(--muted);margin-top:2px}
   .setrow{display:flex;align-items:center;gap:10px;padding:9px 14px;border-top:1px solid var(--line);font-size:13.5px}
-  .setrow .sn{width:20px;flex:none;color:var(--muted);font-size:11px}
-  .setrow .sv{flex:1;font-weight:500}
-  .setrow .sv em{font-style:normal;color:var(--muted);font-weight:400;font-size:12px}
-  .exfoot{display:flex;gap:14px;padding:10px 14px;border-top:1px solid var(--line)}
+  .setrow .sn{width:18px;flex:none;color:var(--muted);font-size:11px}
+  .setrow .sv{flex:1;min-width:0;font-weight:500;background:none;border:0;text-align:left;padding:0;font-size:13.5px;
+    font-family:inherit;color:inherit}
+  .setrow .sv:hover{color:var(--pine)}
+  .setrow .sp{flex:1;min-width:0;color:var(--muted);font-size:12px}
+  .setrow.sethead{padding:7px 14px;background:var(--paper)}
+  .setrow.sethead span{font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:600}
+  .exnote{padding:10px 14px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted);
+    line-height:1.5;background:var(--paper)}
+  .exfoot{display:flex;gap:16px;padding:10px 14px;border-top:1px solid var(--line)}
+
+  /* ---- session ---- */
+  .session{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;margin-bottom:20px}
+  .session.live{border-color:var(--pine)}
+  .sesstop{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .sesstop .mval{font-size:28px}
+  .session.live .mval{color:var(--pine)}
+  .sessacts{display:flex;gap:8px;flex:none}
+  .sessnote{margin-top:12px;padding-top:11px;border-top:1px solid var(--line);
+    font-size:12.5px;color:var(--muted);line-height:1.5}
   .runrow{display:flex;align-items:center;gap:10px;padding:12px 14px;border-top:1px solid var(--line)}
   .runrow .rd{flex:1}
   .runrow .rd b{font-family:'Fraunces',serif;font-size:17px;font-weight:600}
@@ -443,6 +459,13 @@ const DEFAULT_ROUTINES = [
   {id:'pull', name:'Pull day', exercises:['pulldown','row','curl']},
   {id:'legs', name:'Leg day',  exercises:['squat','rdl','legpress']}
 ];
+/* Weights are always stored in kg and distances in km, whatever you type in.
+   Switching units then only changes how numbers are shown — it can never
+   rewrite what you actually lifted, and totals stay comparable across a switch. */
+const LB_PER_KG = 2.2046226;
+const MI_PER_KM = 0.6213712;
+const DEFAULT_UNITS = {weight:'lb', distance:'mi'};
+
 const DEFAULT_GOALS = {cal:2000, pro:150, water:4000};
 const WATER_GOAL_PRESETS = [2000, 2500, 3000, 3500, 4000];
 
@@ -458,7 +481,7 @@ const MEALS = ['Breakfast','Lunch','Dinner','Snack'];
 /* ---------------- state ---------------- */
 const S = {date:key(new Date()), tab:'food',
            foods:[], goals:{...DEFAULT_GOALS}, entries:[], water:[], seeded:[],
-           exercises:[], routines:[], workout:{lifts:[],runs:[]},
+           exercises:[], routines:[], workout:{lifts:[],runs:[]}, units:{...DEFAULT_UNITS},
            workouts:{},          // date -> workout record, kept in memory for the calendar
            workoutDates:{},      // date -> {lift, run}, derived from the above
            calMonth:null,        // first day of the month the calendar shows
@@ -493,6 +516,7 @@ async function boot(){
   const cfg = await store.get('config');
   S.foods = (cfg && cfg.foods) ? cfg.foods.map(f=>({kind:'food',...f})) : DEFAULT_FOODS.map(f=>({...f}));
   S.seeded = (cfg && cfg.seeded) ? cfg.seeded.slice() : [];
+  S.units = {...DEFAULT_UNITS, ...(cfg && cfg.units)};
   S.exercises = (cfg && cfg.exercises) ? cfg.exercises.slice() : DEFAULT_EXERCISES.map(e=>({...e}));
   S.routines  = (cfg && cfg.routines)  ? cfg.routines.slice()
                                        : DEFAULT_ROUTINES.map(r=>({...r, exercises:r.exercises.slice()}));
@@ -537,7 +561,7 @@ function applySeeds(){
 
 async function saveConfig(){
   await store.set('config',{foods:S.foods, goals:S.goals, seeded:S.seeded, sync:S.sync,
-                            exercises:S.exercises, routines:S.routines});
+                            exercises:S.exercises, routines:S.routines, units:S.units});
 }
 async function loadDay(){
   const raw = (await store.get('day:'+S.date)) || [];
@@ -546,11 +570,11 @@ async function loadDay(){
   // keep exactly the shape they had.
   S.water = (await store.get('water:'+S.date)) || [];
   const w = await store.get('workout:'+S.date);
-  S.workout = {lifts:[], runs:[], ...(w||{})};
+  S.workout = {startedAt:null, endedAt:null, note:'', lifts:[], runs:[], ...(w||{})};
 }
 
 async function saveWorkout(){
-  const empty = !S.workout.lifts.length && !S.workout.runs.length;
+  const empty = !S.workout.lifts.length && !S.workout.runs.length && !S.workout.startedAt;
   // Clear the record rather than storing an empty one, so a day whose last set
   // was deleted stops showing a mark on the calendar.
   await store.set('workout:'+S.date, empty ? null : S.workout);
@@ -595,6 +619,7 @@ async function reloadAll(){
   if(cfg && cfg.goals) S.goals = {...DEFAULT_GOALS, ...cfg.goals};
   if(cfg && cfg.seeded) S.seeded = cfg.seeded.slice();
   if(cfg && cfg.sync) S.sync = {url:'', secret:'', ...cfg.sync};
+  if(cfg && cfg.units) S.units = {...DEFAULT_UNITS, ...cfg.units};
   if(cfg && cfg.exercises) S.exercises = cfg.exercises.slice();
   if(cfg && cfg.routines) S.routines = cfg.routines.slice();
   await loadDay();
@@ -728,13 +753,18 @@ async function buildRows(){
 /* Workouts get their own file: sets and runs don't share columns with meals,
    and forcing them into one sheet would leave most cells empty. */
 async function buildWorkoutRows(){
-  const rows=[['Date','Type','Exercise','Set','Weight (kg)','Reps','Distance (km)','Minutes','Note']];
+  // Exported in whichever units you're using, with the headers to match.
+  const rows=[['Date','Type','Exercise','Set','Weight ('+wUnit()+')','Reps',
+               'Distance ('+dUnit()+')','Minutes','Note','Session']];
   for(const date of Object.keys(S.workouts).sort()){
     const w=S.workouts[date];
+    const span = w.startedAt && w.endedAt ? elapsed(w.endedAt-w.startedAt) : '';
     (w.lifts||[]).forEach(l=>{
-      l.sets.forEach((s,i)=>rows.push([date,'lift',l.name,i+1,round(s.weight,1),round(s.reps),'','','']));
+      l.sets.forEach((s,i)=>rows.push([date,'lift',l.name,i+1,round(toW(s.weight),1),round(s.reps),
+                                       '','',i===0?(l.note||''):'',span]));
     });
-    (w.runs||[]).forEach(r=>rows.push([date,'run','Run','','','',round(r.km,2),round(r.mins,1),r.note||'']));
+    (w.runs||[]).forEach(r=>rows.push([date,'run','Run','','','',round(toD(r.km),2),round(r.mins,1),
+                                       r.note||'',span]));
   }
   return rows;
 }
@@ -899,20 +929,58 @@ function statusBars(){
     </div>`;
 }
 
+/* ---------------- units ---------------- */
+/* Storage is kg and km; these convert only at the edges — reading a stored
+   value for display, and turning a typed value back into storage. */
+function wUnit(){ return S.units.weight; }
+function dUnit(){ return S.units.distance; }
+function toW(kg){ return S.units.weight==='lb' ? kg*LB_PER_KG : kg; }
+function fromW(v){ return S.units.weight==='lb' ? v/LB_PER_KG : v; }
+function toD(km){ return S.units.distance==='mi' ? km*MI_PER_KM : km; }
+function fromD(v){ return S.units.distance==='mi' ? v/MI_PER_KM : v; }
+
 /* ---------------- fitness view ---------------- */
 function exName(id){
   const e=S.exercises.find(x=>x.id===id);
   return e ? e.name : 'Exercise';
 }
 function setLine(s){
-  const w = s.weight>0 ? round(s.weight,1)+' kg' : 'Bodyweight';
-  return w+' × '+round(s.reps)+'';
+  const w = s.weight>0 ? round(toW(s.weight),1)+' '+wUnit() : 'Bodyweight';
+  return w+' × '+round(s.reps);
 }
 function pace(km, mins){
   if(!(km>0) || !(mins>0)) return '';
-  const per = mins/km;
+  const per = mins/toD(km);                   // minutes per displayed unit
   const m = Math.floor(per), sec = Math.round((per-m)*60);
-  return m+':'+String(sec).padStart(2,'0')+' /km';
+  return m+':'+String(sec).padStart(2,'0')+' /'+dUnit();
+}
+
+function elapsed(ms){
+  const s=Math.max(0,Math.floor(ms/1000));
+  const h=Math.floor(s/3600), m=Math.floor((s%3600)/60), sec=s%60;
+  return (h?h+':'+String(m).padStart(2,'0'):String(m))+':'+String(sec).padStart(2,'0');
+}
+
+/* The session clock updates its own element rather than re-rendering, so it
+   never steals focus from a field you're typing in. */
+let tickTimer=null;
+function startTicking(){
+  clearInterval(tickTimer);
+  const el=document.getElementById('sessclock');
+  if(!el || !S.workout.startedAt || S.workout.endedAt) return;
+  const paint=()=>{
+    const node=document.getElementById('sessclock');
+    if(!node){ clearInterval(tickTimer); return; }
+    node.textContent=elapsed(Date.now()-S.workout.startedAt);
+  };
+  paint();
+  tickTimer=setInterval(paint,1000);
+}
+
+function sessionDuration(){
+  const w=S.workout;
+  if(!w.startedAt) return null;
+  return elapsed((w.endedAt||Date.now())-w.startedAt);
 }
 
 /* Most recent day before this one that has sets for the exercise — Strong shows
@@ -927,55 +995,87 @@ function lastTimeFor(exId){
 }
 
 function fitnessView(){
-  const lifts=S.workout.lifts, runs=S.workout.runs;
+  const w=S.workout, lifts=w.lifts, runs=w.runs;
+  const anything = lifts.length||runs.length||w.startedAt;
   const totalSets=lifts.reduce((a,l)=>a+l.sets.length,0);
   const volume=lifts.reduce((a,l)=>a+l.sets.reduce((b,s)=>b+(s.weight||0)*(s.reps||0),0),0);
+  const running = w.startedAt && !w.endedAt;
 
   return `
-    ${(lifts.length||runs.length) ? `
-    <div class="totals" style="padding:16px 18px">
-      <div class="split" style="margin:0;padding:0;border:0">
+    ${anything ? `
+    <div class="session ${running?'live':''}">
+      <div class="sesstop">
+        <div>
+          <div class="mlabel">${running?'Session running':w.endedAt?'Session finished':'Session'}</div>
+          <div class="mval" id="sessclock">${sessionDuration()||'—'}</div>
+        </div>
+        <div class="sessacts">
+          ${running
+            ? '<button class="btn" id="finish" style="padding:9px 15px;font-size:13.5px">Finish</button>'
+            : w.startedAt
+              ? '<button class="btn ghost" id="resume" style="padding:9px 15px;font-size:13.5px;flex:none">Resume</button>'
+              : '<button class="btn" id="startsess" style="padding:9px 15px;font-size:13.5px">Start session</button>'}
+        </div>
+      </div>
+      <div class="split" style="margin-top:14px">
         <span>Exercises <b>${lifts.length}</b></span>
         <span>Sets <b>${totalSets}</b></span>
-        ${volume>0?`<span>Volume <b>${round(volume)}</b> kg</span>`:''}
-        ${runs.length?`<span>Runs <b>${round(runs.reduce((a,r)=>a+r.km,0),2)}</b> km</span>`:''}
+        ${volume>0?`<span>Volume <b>${round(toW(volume))}</b> ${wUnit()}</span>`:''}
+        ${runs.length?`<span>Runs <b>${round(toD(runs.reduce((a,r)=>a+r.km,0)),2)}</b> ${dUnit()}</span>`:''}
+      </div>
+      ${w.note?`<div class="sessnote">${esc(w.note)}</div>`:''}
+      <div class="editrow" style="margin-top:10px">
+        <button class="textbtn" data-sessnote>${w.note?'Edit session note':'Add a session note'}</button>
       </div>
     </div>` : ''}
 
     <div class="head"><h2>Workout</h2>
-      <button class="textbtn" data-sheet="exlib">Manage exercises</button></div>
+      <span style="display:flex;gap:14px">
+        <button class="textbtn" data-sheet="units">${wUnit()} · ${dUnit()}</button>
+        <button class="textbtn" data-sheet="exlib">Exercises</button>
+      </span></div>
 
-    ${lifts.length ? lifts.map((l,i)=>{
+    ${lifts.map((l,i)=>{
       const prev=lastTimeFor(l.exId);
       return `<div class="exercise">
         <div class="exhead">
-          <div>
+          <div style="min-width:0">
             <div class="en">${esc(l.name)}</div>
-            ${prev?`<div class="ep">Last on ${esc(prev.date)} · ${esc(prev.sets.map(setLine).join(', '))}</div>`:''}
+            ${prev?`<div class="ep">Last on ${esc(prev.date)} · ${esc(prev.sets.map(setLine).join(', '))}</div>`
+                  :'<div class="ep">First time logging this</div>'}
           </div>
           <button class="del" data-rmex="${i}" aria-label="Remove ${esc(l.name)}">&#215;</button>
         </div>
-        ${l.sets.map((s,j)=>`
-          <div class="setrow">
+        ${l.sets.length?`<div class="setrow sethead">
+          <span class="sn">#</span><span class="sv">This set</span><span class="sp">Last time</span><span style="width:33px"></span>
+        </div>`:''}
+        ${l.sets.map((s,j)=>{
+          const before = prev && prev.sets[j];
+          return `<div class="setrow">
             <span class="sn">${j+1}</span>
-            <button class="sv" style="background:none;border:0;text-align:left;padding:0;font:inherit"
-                    data-editset="${i}.${j}">${esc(setLine(s))}</button>
+            <button class="sv" data-editset="${i}.${j}">${esc(setLine(s))}</button>
+            <span class="sp">${before?esc(setLine(before)):'—'}</span>
             <button class="del" data-rmset="${i}.${j}" aria-label="Remove set ${j+1}">&#215;</button>
-          </div>`).join('')}
-        <div class="exfoot"><button class="textbtn" data-addset="${i}">+ Add set</button></div>
+          </div>`;
+        }).join('')}
+        ${l.note?`<div class="exnote">${esc(l.note)}</div>`:''}
+        <div class="exfoot">
+          <button class="textbtn" data-addset="${i}">+ Add set</button>
+          <button class="textbtn" data-exnote="${i}">${l.note?'Edit note':'Add note'}</button>
+        </div>
       </div>`;
-    }).join('') : ''}
+    }).join('')}
 
     ${runs.length ? `<div class="exercise">
       ${runs.map((r,i)=>`<div class="runrow">
-        <span class="rd"><b>${round(r.km,2)} km</b>
+        <span class="rd"><b>${round(toD(r.km),2)} ${dUnit()}</b>
           <span>${round(r.mins,1)} min${pace(r.km,r.mins)?' · '+pace(r.km,r.mins):''}${r.note?' · '+esc(r.note):''}</span></span>
         <button class="del" data-rmrun="${i}" aria-label="Remove run">&#215;</button>
       </div>`).join('')}
     </div>` : ''}
 
     ${(!lifts.length && !runs.length) ? `<div class="empty">
-      <b>Rest day so far</b>Add an exercise, start from a routine, or log a run.</div>` : ''}
+      <b>${w.startedAt?'Session started':'Rest day so far'}</b>Add an exercise, start from a routine, or log a run.</div>` : ''}
 
     <div class="chips" style="margin-top:14px">
       <button class="chip" data-addex>+ Add exercise</button>
@@ -1093,7 +1193,7 @@ function wire(){
   document.querySelectorAll('[data-nav]').forEach(b=>b.onclick=()=>shift(+b.dataset.nav));
   const t=document.querySelector('[data-today]'); if(t) t.onclick=()=>{S.date=key(new Date());loadDay().then(render)};
   document.querySelectorAll('[data-food]').forEach(b=>b.onclick=()=>openAmount(b.dataset.food));
-  document.querySelectorAll('[data-sheet]').forEach(b=>b.onclick=()=>({goals:openGoals,custom:openCustom,library:openLibrary,account:openAccount,backup:openBackup,gsheet:openGSheet,exlib:openExerciseLibrary}[b.dataset.sheet])());
+  document.querySelectorAll('[data-sheet]').forEach(b=>b.onclick=()=>({goals:openGoals,custom:openCustom,library:openLibrary,account:openAccount,backup:openBackup,gsheet:openGSheet,exlib:openExerciseLibrary,units:openUnits}[b.dataset.sheet])());
   document.querySelectorAll('[data-move]').forEach(b=>b.onclick=()=>openMove(+b.dataset.move));
   document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{
     S.entries.splice(+b.dataset.del,1); await saveDay(); render();
@@ -1134,6 +1234,15 @@ function wire(){
     S.workout.runs.splice(+b.dataset.rmrun,1);
     await saveWorkout(); render();
   });
+  const ss=document.querySelector('#startsess');
+  if(ss) ss.onclick=async()=>{ S.workout.startedAt=Date.now(); S.workout.endedAt=null; await saveWorkout(); render(); };
+  const fin=document.querySelector('#finish');
+  if(fin) fin.onclick=async()=>{ S.workout.endedAt=Date.now(); await saveWorkout(); render(); };
+  const res=document.querySelector('#resume');
+  if(res) res.onclick=async()=>{ S.workout.endedAt=null; await saveWorkout(); render(); };
+  const sn=document.querySelector('[data-sessnote]'); if(sn) sn.onclick=openSessionNote;
+  document.querySelectorAll('[data-exnote]').forEach(b=>b.onclick=()=>openExerciseNote(+b.dataset.exnote));
+  startTicking();
   const c=document.querySelector('[data-clear]');
   if(c) c.onclick=async()=>{ if(confirm('Remove everything logged on this day?')){ S.entries=[]; await saveDay(); render(); } };
 }
@@ -1600,6 +1709,83 @@ function openBackup(){
 }
 
 /* ---------------- fitness sheets ---------------- */
+function openUnits(){
+  const pick={weight:S.units.weight, distance:S.units.distance};
+  const el=sheet(`
+    <h3>Units</h3>
+    <div class="sub">Display only — your logged numbers stay exactly as they are, so switching back and forth never loses anything.</div>
+    <div class="field"><label>Weight</label><div class="seg two" data-seg="weight">
+      <button type="button" data-v="lb" class="${pick.weight==='lb'?'on':''}">Pounds (lb)</button>
+      <button type="button" data-v="kg" class="${pick.weight==='kg'?'on':''}">Kilograms (kg)</button>
+    </div></div>
+    <div class="field"><label>Distance</label><div class="seg two" data-seg="distance">
+      <button type="button" data-v="mi" class="${pick.distance==='mi'?'on':''}">Miles</button>
+      <button type="button" data-v="km" class="${pick.distance==='km'?'on':''}">Kilometres</button>
+    </div></div>
+    <div class="actions">
+      <button class="btn ghost" data-x>Cancel</button>
+      <button class="btn" id="go">Save</button>
+    </div>
+  `);
+  bindSeg(el,pick);
+  el.querySelector('[data-x]').onclick=close;
+  el.querySelector('#go').onclick=async()=>{
+    S.units={...pick};
+    await saveConfig(); close(); render();
+  };
+}
+
+function openSessionNote(){
+  const el=sheet(`
+    <h3>Session note</h3>
+    <div class="sub">How the whole session went.</div>
+    <div class="field"><label for="sn2">Note</label>
+      <textarea id="sn2" style="height:90px">${esc(S.workout.note||'')}</textarea></div>
+    <div class="actions">
+      <button class="btn ghost" data-x>Cancel</button>
+      <button class="btn" id="go">Save</button>
+    </div>
+  `);
+  el.querySelector('[data-x]').onclick=close;
+  el.querySelector('#go').onclick=async()=>{
+    S.workout.note=el.querySelector('#sn2').value.trim();
+    await saveWorkout(); close(); render();
+  };
+}
+
+/* A note attached to this exercise on this day — form cues, niggles, machine
+   settings. Previous notes for the same exercise are listed underneath, since
+   the useful case is remembering what you told yourself last time. */
+function openExerciseNote(i){
+  const lift=S.workout.lifts[i]; if(!lift) return;
+  const history=Object.keys(S.workouts).filter(d=>d<S.date).sort().reverse()
+    .map(d=>{
+      const hit=(S.workouts[d].lifts||[]).find(l=>l.exId===lift.exId);
+      return hit && hit.note ? {date:d, note:hit.note} : null;
+    }).filter(Boolean).slice(0,4);
+
+  const el=sheet(`
+    <h3>${esc(lift.name)}</h3>
+    <div class="sub">A note for today's ${esc(lift.name.toLowerCase())}.</div>
+    <div class="field"><label for="en2">Note</label>
+      <textarea id="en2" style="height:80px" placeholder="Felt heavy, elbows flaring, seat at 4…">${esc(lift.note||'')}</textarea></div>
+    ${history.length?`<div class="field"><label>Previously</label>
+      <div class="picks" style="display:block">
+        ${history.map(h=>`<div class="pick" style="cursor:default">
+          <span class="pi"><b>${esc(h.date)}</b><span>${esc(h.note)}</span></span></div>`).join('')}
+      </div></div>`:''}
+    <div class="actions">
+      <button class="btn ghost" data-x>Cancel</button>
+      <button class="btn" id="go">Save note</button>
+    </div>
+  `);
+  el.querySelector('[data-x]').onclick=close;
+  el.querySelector('#go').onclick=async()=>{
+    lift.note=el.querySelector('#en2').value.trim();
+    await saveWorkout(); close(); render();
+  };
+}
+
 function addExerciseToDay(exId){
   if(S.workout.lifts.some(l=>l.exId===exId)) return;   // already on today's card
   S.workout.lifts.push({exId, name:exName(exId), sets:[]});
@@ -1661,11 +1847,13 @@ function openSet(liftIndex, setIndex){
     <div class="sub">${editing?'Set '+(setIndex+1):'Set '+(lift.sets.length+1)}${
       !editing && lift.sets.length ? ' · repeating your last set' : ''}</div>
     <div class="grid2">
-      <div class="field"><label for="sw">Weight (kg)</label>
-        <input id="sw" type="number" inputmode="decimal" step="any" min="0" value="${prevSet.weight===''?'':round(prevSet.weight,1)}" placeholder="0 = bodyweight"></div>
+      <div class="field"><label for="sw">Weight (${wUnit()})</label>
+        <input id="sw" type="number" inputmode="decimal" step="any" min="0" value="${prevSet.weight===''?'':round(toW(prevSet.weight),1)}" placeholder="0 = bodyweight"></div>
       <div class="field"><label for="sr">Reps</label>
         <input id="sr" type="number" inputmode="numeric" step="1" min="0" value="${prevSet.reps===''?'':round(prevSet.reps)}"></div>
     </div>
+    ${(()=>{const p=lastTimeFor(lift.exId); const b=p&&p.sets[editing?setIndex:lift.sets.length];
+      return b?`<p class="hint" style="margin:-4px 0 14px">Last time, set ${(editing?setIndex:lift.sets.length)+1} was <b>${esc(setLine(b))}</b>.</p>`:'';})()}
     <div class="actions">
       <button class="btn ghost" data-x>Cancel</button>
       <button class="btn" id="go">${editing?'Save set':'Add set'}</button>
@@ -1673,7 +1861,7 @@ function openSet(liftIndex, setIndex){
   `);
   el.querySelector('[data-x]').onclick=close;
   const save=async()=>{
-    const weight=parseFloat(el.querySelector('#sw').value)||0;
+    const weight=fromW(parseFloat(el.querySelector('#sw').value)||0);
     const reps=parseFloat(el.querySelector('#sr').value)||0;
     if(!reps) return el.querySelector('#sr').focus();
     const rec={weight, reps};
@@ -1810,8 +1998,8 @@ function openRun(){
     <h3>Log a run</h3>
     <div class="sub">Distance and time; pace works itself out.</div>
     <div class="grid2">
-      <div class="field"><label for="rk">Distance (km)</label>
-        <input id="rk" type="number" inputmode="decimal" step="any" min="0" placeholder="5"></div>
+      <div class="field"><label for="rk">Distance (${dUnit()})</label>
+        <input id="rk" type="number" inputmode="decimal" step="any" min="0" placeholder="3"></div>
       <div class="field"><label for="rm">Time (min)</label>
         <input id="rm" type="number" inputmode="decimal" step="any" min="0" placeholder="28"></div>
     </div>
@@ -1827,15 +2015,15 @@ function openRun(){
   `);
   const km=el.querySelector('#rk'), mins=el.querySelector('#rm');
   const upd=()=>{
-    const p=pace(parseFloat(km.value)||0, parseFloat(mins.value)||0);
+    const p=pace(fromD(parseFloat(km.value)||0), parseFloat(mins.value)||0);
     el.querySelector('#rp').textContent = p || '—';
   };
   km.oninput=upd; mins.oninput=upd;
   el.querySelector('[data-x]').onclick=close;
   const save=async()=>{
-    const k=parseFloat(km.value)||0, m=parseFloat(mins.value)||0;
-    if(!k && !m) return km.focus();
-    S.workout.runs.push({km:k, mins:m, note:el.querySelector('#rnote').value.trim(), time:clock()});
+    const shown=parseFloat(km.value)||0, m=parseFloat(mins.value)||0;
+    if(!shown && !m) return km.focus();
+    S.workout.runs.push({km:fromD(shown), mins:m, note:el.querySelector('#rnote').value.trim(), time:clock()});
     await saveWorkout(); close(); render();
   };
   el.querySelector('#go').onclick=save;
