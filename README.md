@@ -23,6 +23,7 @@ The calorie and protein tracker from the Claude artifact, running as a normal we
 - **Spreadsheet export added.** Under **Backup**: **Download CSV** for Excel or Numbers, **Copy rows** to paste straight into Google Sheets. One row per item across every day, water included as its own rows.
 - **Google Sheets autosync is back**, but routed through the backend rather than the browser. Apps Script replies with a redirect to a `googleusercontent.com` URL that carries no CORS headers, so a browser can't read the response even when the write succeeded — the artifact papered over this with a `no-cors` request and reported "sent, but not confirmed". `api/sheets-push.js` does it server-to-server, where CORS doesn't apply, so successes and failures are both real. It only ever calls `script.google.com`, so it can't be used as an open proxy.
 - **`egg` added** to the unit list, per the spec.
+- **Fitness tab added.** Exercise library, routines you start a session from, sets logged as weight × reps with the previous session shown inline, manually logged runs with calculated pace, and a month calendar marking lift days and run days. Stored under `workout:<date>`; every workout is held in memory so the calendar and the "last time" line can render synchronously.
 - **Water tracking added.** One-tap 500 ml and 1000 ml buttons plus a custom amount, its own daily target, and undo. Stored under `water:<date>` keys so existing day records keep their shape.
 
 ## Setup

@@ -93,6 +93,47 @@
   .wrow b{color:var(--ink);font-weight:600}
   .wacts{display:flex;gap:14px;flex:none}
 
+  /* ---- tabs ---- */
+  .tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:var(--card);border:1px solid var(--line);
+    border-radius:11px;padding:4px;margin-bottom:20px}
+  .tabs button{border:0;background:none;border-radius:8px;padding:9px 4px;font-size:13px;font-weight:500;
+    color:var(--muted);letter-spacing:.02em}
+  .tabs button.on{background:var(--pine-soft);color:var(--pine);font-weight:600}
+
+  /* ---- fitness ---- */
+  .exercise{background:var(--card);border:1px solid var(--line);border-radius:var(--r);margin-bottom:12px;overflow:hidden}
+  .exhead{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px 10px}
+  .exhead .en{font-family:'Fraunces',serif;font-size:16px;font-weight:600;letter-spacing:-.01em}
+  .exhead .ep{font-size:11px;color:var(--muted);margin-top:2px}
+  .setrow{display:flex;align-items:center;gap:10px;padding:9px 14px;border-top:1px solid var(--line);font-size:13.5px}
+  .setrow .sn{width:20px;flex:none;color:var(--muted);font-size:11px}
+  .setrow .sv{flex:1;font-weight:500}
+  .setrow .sv em{font-style:normal;color:var(--muted);font-weight:400;font-size:12px}
+  .exfoot{display:flex;gap:14px;padding:10px 14px;border-top:1px solid var(--line)}
+  .runrow{display:flex;align-items:center;gap:10px;padding:12px 14px;border-top:1px solid var(--line)}
+  .runrow .rd{flex:1}
+  .runrow .rd b{font-family:'Fraunces',serif;font-size:17px;font-weight:600}
+  .runrow .rd span{display:block;font-size:11.5px;color:var(--muted);margin-top:1px}
+
+  /* ---- calendar ---- */
+  .cal{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-top:22px}
+  .calhead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+  .calhead .cm{font-family:'Fraunces',serif;font-size:16px;font-weight:600}
+  .calgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:3px}
+  .cadow{text-align:center;font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding-bottom:5px}
+  .cad{aspect-ratio:1;border:0;background:none;border-radius:8px;font-size:12.5px;color:var(--ink);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:0}
+  .cad:disabled{color:transparent;cursor:default}
+  .cad:hover:not(:disabled){background:var(--paper)}
+  .cad.today{outline:1px solid var(--line)}
+  .cad.on{background:var(--pine-soft);color:var(--pine);font-weight:600}
+  .cad .pip{height:4px;display:flex;gap:2px}
+  .cad .pip i{width:4px;height:4px;border-radius:50%;display:block}
+  .callegend{display:flex;gap:14px;justify-content:center;margin-top:12px;padding-top:11px;
+    border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
+  .callegend span{display:flex;align-items:center;gap:5px}
+  .callegend i{width:5px;height:5px;border-radius:50%;display:block}
+
   /* ---- meal groups ---- */
   .group{margin-bottom:16px}
   .ghead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:0 4px 6px}
@@ -382,6 +423,26 @@ const SEED_FOODS = [
   // hand, rather than seeding numbers that would quietly be wrong every day.
   {id:'creatine',name:'Zena Creatine + D3/K2 gummies', unit:'piece', kind:'food', manual:true, cal:0, pro:0, quick:[]}
 ];
+/* Starting exercise library and routines. Editable like the food list. */
+const DEFAULT_EXERCISES = [
+  {id:'squat',   name:'Squat'},
+  {id:'bench',   name:'Bench press'},
+  {id:'deadlift',name:'Deadlift'},
+  {id:'ohp',     name:'Overhead press'},
+  {id:'row',     name:'Barbell row'},
+  {id:'pullup',  name:'Pull-up'},
+  {id:'pulldown',name:'Lat pulldown'},
+  {id:'legpress',name:'Leg press'},
+  {id:'rdl',     name:'Romanian deadlift'},
+  {id:'curl',    name:'Bicep curl'},
+  {id:'pushdown',name:'Tricep pushdown'},
+  {id:'lateral', name:'Lateral raise'}
+];
+const DEFAULT_ROUTINES = [
+  {id:'push', name:'Push day', exercises:['bench','ohp','pushdown','lateral']},
+  {id:'pull', name:'Pull day', exercises:['pulldown','row','curl']},
+  {id:'legs', name:'Leg day',  exercises:['squat','rdl','legpress']}
+];
 const DEFAULT_GOALS = {cal:2000, pro:150, water:4000};
 const WATER_GOAL_PRESETS = [2000, 2500, 3000, 3500, 4000];
 
@@ -395,7 +456,12 @@ const UNITS = ['g','oz','shrimp','piece','cup','bowl','serving','ml','fl oz','sl
 const MEALS = ['Breakfast','Lunch','Dinner','Snack'];
 
 /* ---------------- state ---------------- */
-const S = {date:key(new Date()), foods:[], goals:{...DEFAULT_GOALS}, entries:[], water:[], seeded:[],
+const S = {date:key(new Date()), tab:'food',
+           foods:[], goals:{...DEFAULT_GOALS}, entries:[], water:[], seeded:[],
+           exercises:[], routines:[], workout:{lifts:[],runs:[]},
+           workouts:{},          // date -> workout record, kept in memory for the calendar
+           workoutDates:{},      // date -> {lift, run}, derived from the above
+           calMonth:null,        // first day of the month the calendar shows
            sync:{url:'',secret:''}, syncState:{k:'idle',msg:'Loading…'},
            sheetState:{k:'off',msg:'No sheet connected'}};
 
@@ -427,6 +493,9 @@ async function boot(){
   const cfg = await store.get('config');
   S.foods = (cfg && cfg.foods) ? cfg.foods.map(f=>({kind:'food',...f})) : DEFAULT_FOODS.map(f=>({...f}));
   S.seeded = (cfg && cfg.seeded) ? cfg.seeded.slice() : [];
+  S.exercises = (cfg && cfg.exercises) ? cfg.exercises.slice() : DEFAULT_EXERCISES.map(e=>({...e}));
+  S.routines  = (cfg && cfg.routines)  ? cfg.routines.slice()
+                                       : DEFAULT_ROUTINES.map(r=>({...r, exercises:r.exercises.slice()}));
   S.sync   = {url:'', secret:'', ...(cfg && cfg.sync)};
   if(S.sync.url) S.sheetState={k:'idle',msg:'Connected — nothing sent yet this session'};
   // Spread over the defaults, not instead of them: a config saved before water
@@ -438,6 +507,7 @@ async function boot(){
   const tweakedNow = applyOneTime();
   if(!cfg || seededNow || tweakedNow) await saveConfig();
   await loadDay();
+  await loadWorkouts();
   render();
 }
 
@@ -465,13 +535,48 @@ function applySeeds(){
   return changed;
 }
 
-async function saveConfig(){ await store.set('config',{foods:S.foods,goals:S.goals,seeded:S.seeded,sync:S.sync}); }
+async function saveConfig(){
+  await store.set('config',{foods:S.foods, goals:S.goals, seeded:S.seeded, sync:S.sync,
+                            exercises:S.exercises, routines:S.routines});
+}
 async function loadDay(){
   const raw = (await store.get('day:'+S.date)) || [];
   S.entries = raw.map(e=>({meal:'Snack', kind:'food', ...e}));
   // Water lives under its own key so the day records the tracker already wrote
   // keep exactly the shape they had.
   S.water = (await store.get('water:'+S.date)) || [];
+  const w = await store.get('workout:'+S.date);
+  S.workout = {lifts:[], runs:[], ...(w||{})};
+}
+
+async function saveWorkout(){
+  const empty = !S.workout.lifts.length && !S.workout.runs.length;
+  // Clear the record rather than storing an empty one, so a day whose last set
+  // was deleted stops showing a mark on the calendar.
+  await store.set('workout:'+S.date, empty ? null : S.workout);
+  if(empty) delete S.workouts[S.date];
+  else S.workouts[S.date] = JSON.parse(JSON.stringify(S.workout));
+  reindexWorkouts();
+}
+
+/* The calendar and the "last time" line both render synchronously, so every
+   workout is held in memory. A few hundred sessions is a handful of kilobytes. */
+async function loadWorkouts(){
+  S.workouts = {};
+  for(const k of await store.list('workout:')){
+    const w = await store.get(k);
+    if(w) S.workouts[k.slice(8)] = w;
+  }
+  reindexWorkouts();
+}
+
+function reindexWorkouts(){
+  S.workoutDates = {};
+  Object.keys(S.workouts).forEach(d=>{
+    const w=S.workouts[d];
+    const lift=(w.lifts||[]).length>0, run=(w.runs||[]).length>0;
+    if(lift||run) S.workoutDates[d]={lift, run};
+  });
 }
 async function saveDay(){
   await store.set('day:'+S.date, S.entries);
@@ -490,6 +595,8 @@ async function reloadAll(){
   if(cfg && cfg.goals) S.goals = {...DEFAULT_GOALS, ...cfg.goals};
   if(cfg && cfg.seeded) S.seeded = cfg.seeded.slice();
   if(cfg && cfg.sync) S.sync = {url:'', secret:'', ...cfg.sync};
+  if(cfg && cfg.exercises) S.exercises = cfg.exercises.slice();
+  if(cfg && cfg.routines) S.routines = cfg.routines.slice();
   await loadDay();
 }
 
@@ -618,6 +725,20 @@ async function buildRows(){
   return rows;
 }
 
+/* Workouts get their own file: sets and runs don't share columns with meals,
+   and forcing them into one sheet would leave most cells empty. */
+async function buildWorkoutRows(){
+  const rows=[['Date','Type','Exercise','Set','Weight (kg)','Reps','Distance (km)','Minutes','Note']];
+  for(const date of Object.keys(S.workouts).sort()){
+    const w=S.workouts[date];
+    (w.lifts||[]).forEach(l=>{
+      l.sets.forEach((s,i)=>rows.push([date,'lift',l.name,i+1,round(s.weight,1),round(s.reps),'','','']));
+    });
+    (w.runs||[]).forEach(r=>rows.push([date,'run','Run','','','',round(r.km,2),round(r.mins,1),r.note||'']));
+  }
+  return rows;
+}
+
 function csvCell(v){
   const s=String(v==null?'':v);
   return /[",\r\n]/.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s;
@@ -641,8 +762,15 @@ async function buildBackup(){
   const wkeys=(await store.list('water:')).sort();
   const water={};
   for(const k of wkeys){ water[k.slice(6)] = (await store.get(k)) || []; }
-  return JSON.stringify({app:'daily-log', v:2, exported:new Date().toISOString(),
-                         foods:S.foods, goals:S.goals, sync:S.sync, days, water});
+  const workouts={};
+  for(const k of (await store.list('workout:')).sort()){
+    const w=await store.get(k);
+    if(w) workouts[k.slice(8)] = w;
+  }
+  return JSON.stringify({app:'daily-log', v:3, exported:new Date().toISOString(),
+                         foods:S.foods, goals:S.goals, sync:S.sync,
+                         exercises:S.exercises, routines:S.routines,
+                         days, water, workouts});
 }
 
 async function restoreBackup(txt){
@@ -655,23 +783,22 @@ async function restoreBackup(txt){
   await saveConfig();
   let n=0;
   for(const date of Object.keys(d.days)){ await store.set('day:'+date, d.days[date]); n++; }
-  // v1 backups predate water and simply have no such key.
+  // Older backups predate water and workouts and simply have no such key.
   for(const date of Object.keys(d.water||{})){ await store.set('water:'+date, d.water[date]); }
+  for(const date of Object.keys(d.workouts||{})){ await store.set('workout:'+date, d.workouts[date]); }
+  if(Array.isArray(d.exercises) && d.exercises.length) S.exercises=d.exercises;
+  if(Array.isArray(d.routines)) S.routines=d.routines;
+  await saveConfig();
+  await loadWorkouts();
   await loadDay();
   return n;
 }
 
 /* ---------------- render ---------------- */
 function render(){
-  const cal = S.entries.reduce((a,e)=>a+e.cal,0);
-  const pro = S.entries.reduce((a,e)=>a+e.pro,0);
-  const drinkCal = S.entries.filter(e=>e.kind==='drink').reduce((a,e)=>a+e.cal,0);
   const d = parseKey(S.date);
   const isToday = S.date === key(new Date());
   const future = parseKey(S.date) >= parseKey(key(new Date()));
-
-  const groups = MEALS.map(m=>({m, items:S.entries.map((e,i)=>({e,i})).filter(x=>x.e.meal===m)}))
-                      .filter(g=>g.items.length);
 
   document.getElementById('app').innerHTML = `
     <div class="datebar">
@@ -684,6 +811,23 @@ function render(){
     </div>
     ${isToday?'':'<div style="text-align:center;margin:-10px 0 16px"><button class="today-btn" data-today>Back to today</button></div>'}
 
+    <div class="tabs">
+      <button data-tab="food" class="${S.tab==='food'?'on':''}">Food &amp; water</button>
+      <button data-tab="fitness" class="${S.tab==='fitness'?'on':''}">Fitness</button>
+    </div>
+
+    ${S.tab==='fitness' ? fitnessView() : foodView()}
+  `;
+  wire();
+}
+
+function foodView(){
+  const cal = S.entries.reduce((a,e)=>a+e.cal,0);
+  const pro = S.entries.reduce((a,e)=>a+e.pro,0);
+  const drinkCal = S.entries.filter(e=>e.kind==='drink').reduce((a,e)=>a+e.cal,0);
+  const groups = MEALS.map(m=>({m, items:S.entries.map((e,i)=>({e,i})).filter(x=>x.e.meal===m)}))
+                      .filter(g=>g.items.length);
+  return `
     <div class="totals">
       ${meter('Calories',cal,S.goals.cal,'cal','')}
       ${meter('Protein',pro,S.goals.pro,'pro','g')}
@@ -735,6 +879,12 @@ function render(){
     <p class="note">Tap any logged item to move it to another meal or flag it as a drink. Numbers come from the labels you
     gave me and are rounded — open <b>Manage foods</b> to correct anything against your own container.</p>
 
+    ${statusBars()}
+  `;
+}
+
+function statusBars(){
+  return `
     <div class="syncbar ${S.syncState.k==='ok'?'ok':S.syncState.k==='err'?'err':''}" id="syncline">
       <span class="dot"></span>
       <span class="st">${esc(S.syncState.msg)}</span>
@@ -746,9 +896,141 @@ function render(){
       <span class="dot"></span>
       <span class="st">${esc(S.sheetState.msg)}</span>
       <button class="textbtn" data-sheet="gsheet">${S.sync.url?'Sheet settings':'Connect a sheet'}</button>
+    </div>`;
+}
+
+/* ---------------- fitness view ---------------- */
+function exName(id){
+  const e=S.exercises.find(x=>x.id===id);
+  return e ? e.name : 'Exercise';
+}
+function setLine(s){
+  const w = s.weight>0 ? round(s.weight,1)+' kg' : 'Bodyweight';
+  return w+' × '+round(s.reps)+'';
+}
+function pace(km, mins){
+  if(!(km>0) || !(mins>0)) return '';
+  const per = mins/km;
+  const m = Math.floor(per), sec = Math.round((per-m)*60);
+  return m+':'+String(sec).padStart(2,'0')+' /km';
+}
+
+/* Most recent day before this one that has sets for the exercise — Strong shows
+   this so you know what to beat without leaving the screen. */
+function lastTimeFor(exId){
+  const dates=Object.keys(S.workouts).filter(d=>d<S.date).sort().reverse();
+  for(const d of dates){
+    const hit=(S.workouts[d].lifts||[]).find(l=>l.exId===exId);
+    if(hit && hit.sets.length) return {date:d, sets:hit.sets};
+  }
+  return null;
+}
+
+function fitnessView(){
+  const lifts=S.workout.lifts, runs=S.workout.runs;
+  const totalSets=lifts.reduce((a,l)=>a+l.sets.length,0);
+  const volume=lifts.reduce((a,l)=>a+l.sets.reduce((b,s)=>b+(s.weight||0)*(s.reps||0),0),0);
+
+  return `
+    ${(lifts.length||runs.length) ? `
+    <div class="totals" style="padding:16px 18px">
+      <div class="split" style="margin:0;padding:0;border:0">
+        <span>Exercises <b>${lifts.length}</b></span>
+        <span>Sets <b>${totalSets}</b></span>
+        ${volume>0?`<span>Volume <b>${round(volume)}</b> kg</span>`:''}
+        ${runs.length?`<span>Runs <b>${round(runs.reduce((a,r)=>a+r.km,0),2)}</b> km</span>`:''}
+      </div>
+    </div>` : ''}
+
+    <div class="head"><h2>Workout</h2>
+      <button class="textbtn" data-sheet="exlib">Manage exercises</button></div>
+
+    ${lifts.length ? lifts.map((l,i)=>{
+      const prev=lastTimeFor(l.exId);
+      return `<div class="exercise">
+        <div class="exhead">
+          <div>
+            <div class="en">${esc(l.name)}</div>
+            ${prev?`<div class="ep">Last on ${esc(prev.date)} · ${esc(prev.sets.map(setLine).join(', '))}</div>`:''}
+          </div>
+          <button class="del" data-rmex="${i}" aria-label="Remove ${esc(l.name)}">&#215;</button>
+        </div>
+        ${l.sets.map((s,j)=>`
+          <div class="setrow">
+            <span class="sn">${j+1}</span>
+            <button class="sv" style="background:none;border:0;text-align:left;padding:0;font:inherit"
+                    data-editset="${i}.${j}">${esc(setLine(s))}</button>
+            <button class="del" data-rmset="${i}.${j}" aria-label="Remove set ${j+1}">&#215;</button>
+          </div>`).join('')}
+        <div class="exfoot"><button class="textbtn" data-addset="${i}">+ Add set</button></div>
+      </div>`;
+    }).join('') : ''}
+
+    ${runs.length ? `<div class="exercise">
+      ${runs.map((r,i)=>`<div class="runrow">
+        <span class="rd"><b>${round(r.km,2)} km</b>
+          <span>${round(r.mins,1)} min${pace(r.km,r.mins)?' · '+pace(r.km,r.mins):''}${r.note?' · '+esc(r.note):''}</span></span>
+        <button class="del" data-rmrun="${i}" aria-label="Remove run">&#215;</button>
+      </div>`).join('')}
+    </div>` : ''}
+
+    ${(!lifts.length && !runs.length) ? `<div class="empty">
+      <b>Rest day so far</b>Add an exercise, start from a routine, or log a run.</div>` : ''}
+
+    <div class="chips" style="margin-top:14px">
+      <button class="chip" data-addex>+ Add exercise</button>
+      <button class="chip" data-routine>Start a routine</button>
+      <button class="chip" data-addrun>+ Log a run</button>
     </div>
+
+    ${calendarCard()}
+    ${statusBars()}
   `;
-  wire();
+}
+
+function calendarCard(){
+  const base = S.calMonth ? parseKey(S.calMonth) : parseKey(S.date);
+  const year = base.getFullYear(), month = base.getMonth();
+  const first = new Date(year, month, 1);
+  const daysIn = new Date(year, month+1, 0).getDate();
+  const lead = first.getDay();                    // 0 = Sunday
+  const todayKey = key(new Date());
+
+  const cells=[];
+  for(let i=0;i<lead;i++) cells.push('<button class="cad" disabled></button>');
+  for(let day=1; day<=daysIn; day++){
+    const k = key(new Date(year, month, day));
+    const mark = S.workoutDates[k];
+    const cls = ['cad'];
+    if(k===todayKey) cls.push('today');
+    if(k===S.date) cls.push('on');
+    cells.push(`<button class="${cls.join(' ')}" data-goday="${k}">
+      <span>${day}</span>
+      <span class="pip">${mark&&mark.lift?'<i style="background:var(--pine)"></i>':''}${mark&&mark.run?'<i style="background:var(--honey)"></i>':''}</span>
+    </button>`);
+  }
+
+  const monthName = first.toLocaleDateString(undefined,{month:'long', year:'numeric'});
+  const count = Object.keys(S.workoutDates).filter(k=>k.slice(0,7)===key(first).slice(0,7)).length;
+
+  return `<div class="cal">
+    <div class="calhead">
+      <button class="arrow" style="width:30px;height:30px;font-size:13px" data-cal="-1" aria-label="Previous month">&#8592;</button>
+      <div style="text-align:center">
+        <div class="cm">${monthName}</div>
+        <div style="font-size:11px;color:var(--muted)">${count} active day${count===1?'':'s'}</div>
+      </div>
+      <button class="arrow" style="width:30px;height:30px;font-size:13px" data-cal="1" aria-label="Next month">&#8594;</button>
+    </div>
+    <div class="calgrid">
+      ${['S','M','T','W','T','F','S'].map(d=>`<div class="cadow">${d}</div>`).join('')}
+      ${cells.join('')}
+    </div>
+    <div class="callegend">
+      <span><i style="background:var(--pine)"></i> Lifted</span>
+      <span><i style="background:var(--honey)"></i> Ran</span>
+    </div>
+  </div>`;
 }
 
 function waterCard(){
@@ -811,7 +1093,7 @@ function wire(){
   document.querySelectorAll('[data-nav]').forEach(b=>b.onclick=()=>shift(+b.dataset.nav));
   const t=document.querySelector('[data-today]'); if(t) t.onclick=()=>{S.date=key(new Date());loadDay().then(render)};
   document.querySelectorAll('[data-food]').forEach(b=>b.onclick=()=>openAmount(b.dataset.food));
-  document.querySelectorAll('[data-sheet]').forEach(b=>b.onclick=()=>({goals:openGoals,custom:openCustom,library:openLibrary,account:openAccount,backup:openBackup,gsheet:openGSheet}[b.dataset.sheet])());
+  document.querySelectorAll('[data-sheet]').forEach(b=>b.onclick=()=>({goals:openGoals,custom:openCustom,library:openLibrary,account:openAccount,backup:openBackup,gsheet:openGSheet,exlib:openExerciseLibrary}[b.dataset.sheet])());
   document.querySelectorAll('[data-move]').forEach(b=>b.onclick=()=>openMove(+b.dataset.move));
   document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{
     S.entries.splice(+b.dataset.del,1); await saveDay(); render();
@@ -821,6 +1103,37 @@ function wire(){
   const wu=document.querySelector('[data-water-undo]');
   if(wu) wu.onclick=async()=>{ S.water.pop(); await saveWater(); render(); };
   const wg=document.querySelector('[data-water-goal]'); if(wg) wg.onclick=openWaterGoal;
+
+  document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{ S.tab=b.dataset.tab; render(); });
+  document.querySelectorAll('[data-cal]').forEach(b=>b.onclick=()=>{
+    const base=S.calMonth?parseKey(S.calMonth):parseKey(S.date);
+    S.calMonth=key(new Date(base.getFullYear(), base.getMonth()+(+b.dataset.cal), 1));
+    render();
+  });
+  document.querySelectorAll('[data-goday]').forEach(b=>b.onclick=async()=>{
+    S.date=b.dataset.goday; await loadDay(); render();
+  });
+  const ax=document.querySelector('[data-addex]');    if(ax) ax.onclick=()=>openExercisePicker();
+  const ar=document.querySelector('[data-addrun]');   if(ar) ar.onclick=()=>openRun();
+  const rt=document.querySelector('[data-routine]');  if(rt) rt.onclick=openRoutinePicker;
+  document.querySelectorAll('[data-addset]').forEach(b=>b.onclick=()=>openSet(+b.dataset.addset, null));
+  document.querySelectorAll('[data-editset]').forEach(b=>{
+    const [i,j]=b.dataset.editset.split('.').map(Number);
+    b.onclick=()=>openSet(i,j);
+  });
+  document.querySelectorAll('[data-rmset]').forEach(b=>b.onclick=async()=>{
+    const [i,j]=b.dataset.rmset.split('.').map(Number);
+    S.workout.lifts[i].sets.splice(j,1);
+    await saveWorkout(); render();
+  });
+  document.querySelectorAll('[data-rmex]').forEach(b=>b.onclick=async()=>{
+    S.workout.lifts.splice(+b.dataset.rmex,1);
+    await saveWorkout(); render();
+  });
+  document.querySelectorAll('[data-rmrun]').forEach(b=>b.onclick=async()=>{
+    S.workout.runs.splice(+b.dataset.rmrun,1);
+    await saveWorkout(); render();
+  });
   const c=document.querySelector('[data-clear]');
   if(c) c.onclick=async()=>{ if(confirm('Remove everything logged on this day?')){ S.entries=[]; await saveDay(); render(); } };
 }
@@ -1216,11 +1529,12 @@ function openBackup(){
 
     <div class="field"><label>Spreadsheet</label>
       <div class="row2" style="margin:0">
-        <button class="btn ghost" id="csv">Download CSV</button>
+        <button class="btn ghost" id="csv">Food CSV</button>
+        <button class="btn ghost" id="wcsv">Workouts CSV</button>
         <button class="btn ghost" id="tsv">Copy rows</button>
       </div>
-      <p class="hint" style="margin:9px 0 0">One row per item, every day, water included. The CSV opens
-      in Excel or Numbers; <b>Copy rows</b> pastes straight into Google Sheets.</p>
+      <p class="hint" style="margin:9px 0 0">One row per item, every day, water included. The CSVs open
+      in Excel or Numbers; <b>Copy rows</b> pastes the food log straight into Google Sheets.</p>
     </div>
 
     <div class="field"><label for="bk">Your data</label>
@@ -1253,6 +1567,13 @@ function openBackup(){
                  'daily-log-'+key(new Date())+'.csv', 'text/csv');
     say('ok', (rows.length-1)+' rows downloaded.');
   };
+  el.querySelector('#wcsv').onclick=async()=>{
+    const rows=await buildWorkoutRows();
+    if(rows.length<2) return say('err','No workouts logged yet.');
+    downloadFile(rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),
+                 'workouts-'+key(new Date())+'.csv', 'text/csv');
+    say('ok', (rows.length-1)+' workout rows downloaded.');
+  };
   el.querySelector('#tsv').onclick=async e=>{
     const rows=await buildRows();
     if(rows.length<2) return say('err','Nothing logged yet.');
@@ -1276,6 +1597,249 @@ function openBackup(){
       render();
     }catch(err){ say('err', err.message); }
   };
+}
+
+/* ---------------- fitness sheets ---------------- */
+function addExerciseToDay(exId){
+  if(S.workout.lifts.some(l=>l.exId===exId)) return;   // already on today's card
+  S.workout.lifts.push({exId, name:exName(exId), sets:[]});
+}
+
+function openExercisePicker(){
+  const el=sheet(`
+    <h3>Add an exercise</h3>
+    <div class="sub">Tap one to put it on today's workout.</div>
+    <div class="field"><input id="exq" placeholder="Search or type a new name"></div>
+    <div class="picks" id="exlist" style="display:block;max-height:44vh;overflow:auto"></div>
+    <div class="actions">
+      <button class="btn ghost" data-x>Close</button>
+      <button class="btn" id="new">Add as new</button>
+    </div>
+  `);
+  const q=el.querySelector('#exq'), list=el.querySelector('#exlist');
+  const draw=()=>{
+    const term=q.value.trim().toLowerCase();
+    const hits=S.exercises.filter(e=>!term || e.name.toLowerCase().includes(term));
+    list.innerHTML = hits.length
+      ? hits.map(e=>{
+          const prev=lastTimeFor(e.id);
+          return `<button type="button" class="pick" data-ex="${e.id}">
+            <span class="pi"><b>${esc(e.name)}</b>
+              <span>${prev?'Last '+esc(prev.date)+' · '+esc(prev.sets.map(setLine).join(', ')):'Not logged yet'}</span></span>
+          </button>`;
+        }).join('')
+      : '<div style="padding:14px;text-align:center;color:var(--muted);font-size:13px">No match — use “Add as new”.</div>';
+    list.querySelectorAll('[data-ex]').forEach(b=>b.onclick=async()=>{
+      addExerciseToDay(b.dataset.ex);
+      await saveWorkout(); close(); render();
+    });
+  };
+  q.oninput=draw; draw();
+
+  el.querySelector('[data-x]').onclick=close;
+  el.querySelector('#new').onclick=async()=>{
+    const name=q.value.trim();
+    if(!name) return q.focus();
+    const ex={id:'x'+Date.now(), name};
+    S.exercises.push(ex);
+    addExerciseToDay(ex.id);
+    await saveConfig(); await saveWorkout(); close(); render();
+  };
+}
+
+/* Weight and reps for one set. Opens pre-filled from the previous set of the
+   same exercise, since sets usually repeat. */
+function openSet(liftIndex, setIndex){
+  const lift=S.workout.lifts[liftIndex]; if(!lift) return;
+  const editing = setIndex!==null && lift.sets[setIndex];
+  const prevSet = editing ? lift.sets[setIndex]
+                 : lift.sets[lift.sets.length-1]
+                 || ((lastTimeFor(lift.exId)||{}).sets||[]).slice(-1)[0]
+                 || {weight:'', reps:''};
+  const el=sheet(`
+    <h3>${esc(lift.name)}</h3>
+    <div class="sub">${editing?'Set '+(setIndex+1):'Set '+(lift.sets.length+1)}${
+      !editing && lift.sets.length ? ' · repeating your last set' : ''}</div>
+    <div class="grid2">
+      <div class="field"><label for="sw">Weight (kg)</label>
+        <input id="sw" type="number" inputmode="decimal" step="any" min="0" value="${prevSet.weight===''?'':round(prevSet.weight,1)}" placeholder="0 = bodyweight"></div>
+      <div class="field"><label for="sr">Reps</label>
+        <input id="sr" type="number" inputmode="numeric" step="1" min="0" value="${prevSet.reps===''?'':round(prevSet.reps)}"></div>
+    </div>
+    <div class="actions">
+      <button class="btn ghost" data-x>Cancel</button>
+      <button class="btn" id="go">${editing?'Save set':'Add set'}</button>
+    </div>
+  `);
+  el.querySelector('[data-x]').onclick=close;
+  const save=async()=>{
+    const weight=parseFloat(el.querySelector('#sw').value)||0;
+    const reps=parseFloat(el.querySelector('#sr').value)||0;
+    if(!reps) return el.querySelector('#sr').focus();
+    const rec={weight, reps};
+    if(editing) lift.sets[setIndex]=rec; else lift.sets.push(rec);
+    await saveWorkout(); close(); render();
+  };
+  el.querySelector('#go').onclick=save;
+  el.querySelector('#sr').onkeydown=e=>{ if(e.key==='Enter') save(); };
+}
+
+function openRoutinePicker(){
+  const el=sheet(`
+    <h3>Start a routine</h3>
+    <div class="sub">Puts its exercises on today's workout, ready for sets.</div>
+    <div class="picks" style="display:block">
+      ${S.routines.length ? S.routines.map(r=>`
+        <button type="button" class="pick" data-rt="${r.id}">
+          <span class="pi"><b>${esc(r.name)}</b>
+            <span>${esc(r.exercises.map(exName).join(' · '))}</span></span>
+        </button>`).join('')
+      : '<div style="padding:16px;text-align:center;color:var(--muted);font-size:13px">No routines yet.</div>'}
+    </div>
+    <div class="actions">
+      <button class="btn ghost" data-x>Close</button>
+      <button class="btn" id="manage">Manage routines</button>
+    </div>
+  `);
+  el.querySelector('[data-x]').onclick=close;
+  el.querySelector('#manage').onclick=openRoutineList;
+  el.querySelectorAll('[data-rt]').forEach(b=>b.onclick=async()=>{
+    const r=S.routines.find(x=>x.id===b.dataset.rt);
+    r.exercises.forEach(addExerciseToDay);
+    await saveWorkout(); close(); render();
+  });
+}
+
+function openRoutineList(){
+  const el=sheet(`
+    <h3>Routines</h3>
+    <div class="sub">Saved groups of exercises you start a session from.</div>
+    <div class="lib">
+      ${S.routines.map(r=>`
+        <div class="librow">
+          <div class="li"><b>${esc(r.name)}</b><span>${esc(r.exercises.map(exName).join(', '))||'Empty'}</span></div>
+          <button class="mini" data-edit="${r.id}">Edit</button>
+          <button class="mini" data-rm="${r.id}">Remove</button>
+        </div>`).join('') || '<div class="librow"><div class="li"><span>None yet.</span></div></div>'}
+    </div>
+    <div class="actions">
+      <button class="btn ghost" data-x>Done</button>
+      <button class="btn" data-new>New routine</button>
+    </div>
+  `);
+  el.querySelector('[data-x]').onclick=close;
+  el.querySelector('[data-new]').onclick=()=>openRoutineForm(null);
+  el.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>openRoutineForm(b.dataset.edit));
+  el.querySelectorAll('[data-rm]').forEach(b=>b.onclick=async()=>{
+    S.routines=S.routines.filter(r=>r.id!==b.dataset.rm);
+    await saveConfig(); openRoutineList();
+  });
+}
+
+function openRoutineForm(id){
+  const r=id?S.routines.find(x=>x.id===id):null;
+  const chosen=new Set(r?r.exercises:[]);
+  const el=sheet(`
+    <h3>${r?'Edit routine':'New routine'}</h3>
+    <div class="sub">Name it, then tick the exercises it contains.</div>
+    <div class="field"><label for="rn">Name</label>
+      <input id="rn" value="${r?esc(r.name):''}" placeholder="Push day"></div>
+    <div class="picks" style="display:block;max-height:40vh;overflow:auto">
+      ${S.exercises.map(e=>`
+        <button type="button" class="pick ${chosen.has(e.id)?'on':''}" data-pick="${e.id}">
+          <span class="pi"><b>${esc(e.name)}</b></span>
+          <span class="pn"><b>${chosen.has(e.id)?'✓':''}</b></span>
+        </button>`).join('')}
+    </div>
+    <div class="actions">
+      <button class="btn ghost" data-x>Cancel</button>
+      <button class="btn" id="go">${r?'Save':'Create'}</button>
+    </div>
+  `);
+  el.querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>{
+    const id2=b.dataset.pick;
+    if(chosen.has(id2)) chosen.delete(id2); else chosen.add(id2);
+    b.classList.toggle('on', chosen.has(id2));
+    b.querySelector('.pn b').textContent = chosen.has(id2)?'✓':'';
+  });
+  el.querySelector('[data-x]').onclick=openRoutineList;
+  el.querySelector('#go').onclick=async()=>{
+    const name=el.querySelector('#rn').value.trim();
+    if(!name) return el.querySelector('#rn').focus();
+    const rec={id:r?r.id:'r'+Date.now(), name, exercises:[...chosen]};
+    if(r) S.routines=S.routines.map(x=>x.id===r.id?rec:x); else S.routines.push(rec);
+    await saveConfig(); openRoutineList();
+  };
+}
+
+function openExerciseLibrary(){
+  const el=sheet(`
+    <h3>Exercises</h3>
+    <div class="sub">Everything you can add to a workout.</div>
+    <div class="lib" style="max-height:46vh;overflow:auto">
+      ${S.exercises.map(e=>`
+        <div class="librow">
+          <div class="li"><b>${esc(e.name)}</b></div>
+          <button class="mini" data-rm="${e.id}">Remove</button>
+        </div>`).join('')}
+    </div>
+    <div class="field"><label for="nx">Add one</label>
+      <input id="nx" placeholder="Cable fly"></div>
+    <div class="actions">
+      <button class="btn ghost" data-x>Done</button>
+      <button class="btn" id="add">Add exercise</button>
+    </div>
+    <p class="hint" style="margin:14px 0 0">Removing one leaves past workouts alone — it only stops it appearing in the picker.</p>
+  `);
+  el.querySelector('[data-x]').onclick=close;
+  el.querySelectorAll('[data-rm]').forEach(b=>b.onclick=async()=>{
+    S.exercises=S.exercises.filter(e=>e.id!==b.dataset.rm);
+    S.routines.forEach(r=>{ r.exercises=r.exercises.filter(id=>id!==b.dataset.rm); });
+    await saveConfig(); openExerciseLibrary();
+  });
+  el.querySelector('#add').onclick=async()=>{
+    const name=el.querySelector('#nx').value.trim();
+    if(!name) return el.querySelector('#nx').focus();
+    S.exercises.push({id:'x'+Date.now(), name});
+    await saveConfig(); openExerciseLibrary();
+  };
+}
+
+function openRun(){
+  const el=sheet(`
+    <h3>Log a run</h3>
+    <div class="sub">Distance and time; pace works itself out.</div>
+    <div class="grid2">
+      <div class="field"><label for="rk">Distance (km)</label>
+        <input id="rk" type="number" inputmode="decimal" step="any" min="0" placeholder="5"></div>
+      <div class="field"><label for="rm">Time (min)</label>
+        <input id="rm" type="number" inputmode="decimal" step="any" min="0" placeholder="28"></div>
+    </div>
+    <div class="field"><label for="rnote">Note (optional)</label>
+      <input id="rnote" placeholder="Easy, treadmill, hills…"></div>
+    <div class="readout">
+      <div><div class="n" id="rp">—</div><div class="l">Pace</div></div>
+    </div>
+    <div class="actions">
+      <button class="btn ghost" data-x>Cancel</button>
+      <button class="btn" id="go">Add run</button>
+    </div>
+  `);
+  const km=el.querySelector('#rk'), mins=el.querySelector('#rm');
+  const upd=()=>{
+    const p=pace(parseFloat(km.value)||0, parseFloat(mins.value)||0);
+    el.querySelector('#rp').textContent = p || '—';
+  };
+  km.oninput=upd; mins.oninput=upd;
+  el.querySelector('[data-x]').onclick=close;
+  const save=async()=>{
+    const k=parseFloat(km.value)||0, m=parseFloat(mins.value)||0;
+    if(!k && !m) return km.focus();
+    S.workout.runs.push({km:k, mins:m, note:el.querySelector('#rnote').value.trim(), time:clock()});
+    await saveWorkout(); close(); render();
+  };
+  el.querySelector('#go').onclick=save;
+  mins.onkeydown=e=>{ if(e.key==='Enter') save(); };
 }
 
 /* ---------------- water ---------------- */
