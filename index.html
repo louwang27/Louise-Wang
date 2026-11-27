@@ -64,7 +64,9 @@
   .fill.cal{background:var(--honey)}
   .fill.pro{background:var(--pine)}
   .fill.wat{background:var(--water)}
+  .fill.bad{background:var(--red)}
   .over{color:var(--red)}
+  .met{color:var(--pine)}
   .split{display:flex;gap:16px;flex-wrap:wrap;margin-top:14px;padding-top:13px;border-top:1px solid var(--line);
     font-size:12px;color:var(--muted)}
   .split b{color:var(--ink);font-weight:600}
@@ -859,8 +861,8 @@ function foodView(){
                       .filter(g=>g.items.length);
   return `
     <div class="totals">
-      ${meter('Calories',cal,S.goals.cal,'cal','')}
-      ${meter('Protein',pro,S.goals.pro,'pro','g')}
+      ${meter('Calories',cal,S.goals.cal,'cal','','under')}
+      ${meter('Protein',pro,S.goals.pro,'pro','g','over')}
       ${(cal>0)?`<div class="split">
         ${MEALS.map(m=>{
           const c=S.entries.filter(e=>e.meal===m).reduce((a,e)=>a+e.cal,0);
@@ -1145,8 +1147,8 @@ function waterCard(){
         <div class="mval">${round(ml)}<span>ml</span></div>
       </div>
       <div class="mgoal">${goal<=0 ? 'No target set'
-        : left>0 ? `<b>${round(left)}ml</b> left of ${goal}`
-                 : `<b>${round(ml/goal*100)}%</b> of ${goal}`}</div>
+        : left>0 ? `<b>${round(left)}ml</b> to go of ${goal}`
+                 : `<b class="met">Target met</b>${-left>0?` · ${round(-left)}ml over`:''}`}</div>
     </div>
     <div class="track"><div class="fill wat" style="width:${pct}%"></div></div>
     <div class="chips">
@@ -1171,20 +1173,38 @@ function unitHint(f){
   if(f.unit==='ml') return round(f.cal*100)+' cal / 100ml';
   return round(f.cal)+' cal / '+f.unit;
 }
-function meter(label,val,goal,cls,suffix){
+/* `aim` says which side of the target is the good side:
+     'under' — calories: staying below is the win, going over is the warning
+     'over'  — protein and water: reaching it is the win, being short is neutral
+   Without this every target read the same way, so beating your protein goal
+   was flagged in red as though you'd done something wrong. */
+function meter(label,val,goal,cls,suffix,aim){
   const pct = goal>0 ? Math.min(val/goal*100,100) : 0;
-  const left = goal - val;
+  const gap = goal - val;              // positive = still below the target
+  const met = aim==='over' ? gap<=0 : gap>=0;
+  const overshot = aim==='under' && gap<0;
+
+  let note;
+  if(goal<=0) note='No target set';
+  else if(aim==='under'){
+    note = gap>=0
+      ? `<b>${round(gap)}${suffix}</b> left of ${goal}`
+      : `<b class="over">${round(-gap)}${suffix} over</b> ${goal}`;
+  } else {
+    note = gap>0
+      ? `<b>${round(gap)}${suffix}</b> to go of ${goal}`
+      : `<b class="met">Target met</b>${-gap>0?` · ${round(-gap)}${suffix} over`:''}`;
+  }
+
   return `<div class="meter">
     <div class="mtop">
       <div>
         <div class="mlabel">${label}</div>
-        <div class="mval">${round(val)}<span>${suffix}</span></div>
+        <div class="mval ${overshot?'over':''}">${round(val)}<span>${suffix}</span></div>
       </div>
-      <div class="mgoal">${left>=0
-        ? `<b>${round(left)}${suffix}</b> left of ${goal}`
-        : `<b class="over">${round(-left)}${suffix} over</b> ${goal}`}</div>
+      <div class="mgoal">${note}</div>
     </div>
-    <div class="track"><div class="fill ${cls}" style="width:${pct}%"></div></div>
+    <div class="track"><div class="fill ${overshot?'bad':cls} ${met&&aim==='over'?'done':''}" style="width:${pct}%"></div></div>
   </div>`;
 }
 
